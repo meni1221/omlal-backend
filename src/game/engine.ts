@@ -251,12 +251,8 @@ export function submitGuess(
   if (!Number.isInteger(value) || value < 1 || value > 100) {
     return fail('VALIDATION_ERROR', 'הניחוש חייב להיות מספר שלם בין 1 ל-100');
   }
-  if (value < player.rangeLow || value > player.rangeHigh) {
-    return fail('VALIDATION_ERROR', 'הניחוש חייב להיות בתוך הטווח של הקלפים שלך', {
-      rangeLow: player.rangeLow,
-      rangeHigh: player.rangeHigh,
-    });
-  }
+  // The two cards are position markers on the scale, not hard bounds:
+  // a player may guess before, inside or after their range.
 
   if (state.round.guess) {
     if (state.round.guess.value === value) return ok(state);

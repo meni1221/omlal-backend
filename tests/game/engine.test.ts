@@ -55,7 +55,7 @@ describe('turn-based game', () => {
     }
   });
 
-  it('only the player whose turn it is may guess, and only inside their range', () => {
+  it('only the player whose turn it is may guess, anywhere on the 1–100 scale', () => {
     const state = started();
     expect(submitGuess(state, 'p2', 20, 1_100).ok).toBe(false);
 
@@ -65,13 +65,14 @@ describe('turn-based game', () => {
         p.id === 'p1' ? { ...p, rangeLow: 40, rangeHigh: 60 } : p,
       ),
     };
-    const outside = submitGuess(narrow, 'p1', 39, 1_100);
-    expect(outside.ok).toBe(false);
-    if (!outside.ok) expect(outside.error.code).toBe('VALIDATION_ERROR');
+    const beforeRange = submitGuess(narrow, 'p1', 12, 1_100);
+    expect(beforeRange.ok).toBe(true);
+    if (beforeRange.ok) expect(beforeRange.value.round?.guess?.value).toBe(12);
 
-    const inside = submitGuess(narrow, 'p1', 50, 1_100);
-    expect(inside.ok).toBe(true);
-    if (inside.ok) expect(inside.value.round?.guess?.value).toBe(50);
+    if (!beforeRange.ok) throw new Error(beforeRange.error.message);
+    const afterRange = submitGuess(beforeRange.value, 'p1', 92, 1_100);
+    expect(afterRange.ok).toBe(false); // conflicting second guess
+    if (!afterRange.ok) expect(afterRange.error.code).toBe('CONFLICT');
   });
 
   it('is idempotent for the same guess and rejects a conflicting one', () => {
