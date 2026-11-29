@@ -512,7 +512,7 @@ components:
     PlayerView:
       type: object
       additionalProperties: false
-      required: [id, name, avatar, cards, isHost, isReader, isBot, connected, hasGuessed, rangeLow, rangeHigh]
+      required: [id, name, avatar, cards, isHost, isReader, isBot, connected, hasGuessed, cardValues]
       properties:
         id:
           type: string
@@ -544,18 +544,14 @@ components:
           type: boolean
         hasGuessed:
           type: boolean
-        rangeLow:
-          type: integer
-          minimum: 1
-          maximum: 100
-          description: Lower card of the player's personal guessing range.
-          example: 34
-        rangeHigh:
-          type: integer
-          minimum: 1
-          maximum: 100
-          description: Upper card of the player's personal guessing range.
-          example: 58
+        cardValues:
+          type: array
+          description: Sorted ratings of the player's collected cards (gaps decide scoring).
+          items:
+            type: integer
+            minimum: 1
+            maximum: 100
+          example: [6, 11]
 
     GuessOutcome:
       type: string
@@ -564,7 +560,7 @@ components:
     GuessResult:
       type: object
       additionalProperties: false
-      required: [playerId, value, distance, awarded, outcome, inRange]
+      required: [playerId, value, distance, awarded, outcome, correctPlacement]
       properties:
         playerId:
           type: string
@@ -584,9 +580,9 @@ components:
           enum: [0, 1, 2]
         outcome:
           $ref: '#/components/schemas/GuessOutcome'
-        inRange:
+        correctPlacement:
           type: boolean
-          description: True when the true score fell inside the player's two starting cards.
+          description: True when guess and true score fell in the same slot relative to the player's cards.
 
     TurnRecord:
       type: object

@@ -31,8 +31,7 @@ describe('bot turns', () => {
     const started = runtime.start(code, host.value.playerId);
     if (!started.ok) throw new Error(started.error.message);
     const bot = started.value.players.find((p) => p.isBot)!;
-    expect(bot.rangeLow).toBeGreaterThanOrEqual(1);
-    expect(bot.rangeHigh).toBeLessThanOrEqual(100);
+    expect(bot.cardValues).toHaveLength(2);
 
     // Turn 1 belongs to the human: no bot guess yet.
     await wait(30);
@@ -40,7 +39,7 @@ describe('bot turns', () => {
     if (!before.ok) throw new Error(before.error.message);
     expect(before.value.round?.guess).toBeNull();
 
-    const hostGuess = runtime.guess(code, host.value.playerId, bot.rangeLow + 1);
+    const hostGuess = runtime.guess(code, host.value.playerId, 50);
     if (!hostGuess.ok) throw new Error(hostGuess.error.message);
     expect(hostGuess.value.phase).toBe('reveal');
     expect(hostGuess.value.round?.result).toBeTruthy();
@@ -54,8 +53,8 @@ describe('bot turns', () => {
     if (!after.ok) throw new Error(after.error.message);
     expect(after.value.round?.guess).toBeTruthy();
     const value = after.value.round!.guess!.value;
-    expect(value).toBeGreaterThanOrEqual(bot.rangeLow);
-    expect(value).toBeLessThanOrEqual(bot.rangeHigh);
+    expect(value).toBeGreaterThanOrEqual(1);
+    expect(value).toBeLessThanOrEqual(100);
     expect(after.value.phase).toBe('reveal');
     expect(after.value.round?.result?.playerId).toBe(bot.id);
     runtime.dispose();

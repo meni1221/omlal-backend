@@ -65,8 +65,8 @@ describe('sanitization boundary', () => {
     const view = projectState(guessing(), null, 1_200);
     expect(view.players).toHaveLength(2);
     for (const player of view.players) {
-      expect(player.rangeLow).toBeGreaterThanOrEqual(1);
-      expect(player.rangeHigh).toBeLessThanOrEqual(100);
+      expect(player.cardValues).toHaveLength(2);
+      expect(player.cardValues.every((value) => value >= 1 && value <= 100)).toBe(true);
     }
     expect(view.round?.myGuess).toBeNull();
   });

@@ -82,12 +82,12 @@ describe('turn-based realtime game', () => {
     expect(guestTurn.error?.code).toBe('FORBIDDEN');
 
     const reveal = once<{ card: { misery: number }; results: unknown[] }>(guest, 'round:revealed');
-    const hostRangeLow = started.state!.players.find(
+    const hostGuessValue = started.state!.players.find(
       (p) => p.id === hostSession.value.playerId,
-    )!.rangeLow;
+    )!.cardValues[0] ?? 50;
     const firstGuess = await emitAck(host, 'guess:submit', {
       roomCode: code,
-      value: hostRangeLow,
+      value: hostGuessValue,
     });
     expect(firstGuess.ok).toBe(true);
     const firstReveal = await reveal;
@@ -101,7 +101,9 @@ describe('turn-based realtime game', () => {
     const secondReveal = once<{ card: { misery: number } }>(host, 'round:revealed');
     const secondGuess = await emitAck(guest, 'guess:submit', {
       roomCode: code,
-      value: next.state?.players.find((p) => p.id === guestSession.value.playerId)?.rangeLow ?? 1,
+      value:
+        next.state?.players.find((p) => p.id === guestSession.value.playerId)?.cardValues[0] ??
+        1,
     }).catch(() => ({ ok: false } as Ack));
     expect(secondGuess.ok).toBe(true);
     expect(await secondReveal).toBeTruthy();

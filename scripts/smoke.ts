@@ -23,7 +23,7 @@ interface Session {
   state: {
     phase: string;
     round?: { playerId: string };
-    players: Array<{ id: string; rangeLow: number; rangeHigh: number }>;
+    players: Array<{ id: string; cardValues: number[] }>;
   };
 }
 
@@ -33,7 +33,7 @@ interface Ack {
   state?: {
     phase: string;
     round?: { index: number; playerId: string };
-    players: Array<{ id: string; rangeLow: number; rangeHigh: number }>;
+    players: Array<{ id: string; cardValues: number[] }>;
   };
 }
 
@@ -82,11 +82,11 @@ async function main(): Promise<void> {
     });
     const guess = await ack(a, 'guess:submit', {
       roomCode: host.roomCode,
-      value: turnPlayer?.rangeLow ?? 1,
+      value: turnPlayer?.cardValues[0] ?? 50,
     });
     const payload = await reveal;
 
-    console.log(`turn guess: ${guess.ok} value=${turnPlayer?.rangeLow}`);
+    console.log(`turn guess: ${guess.ok} value=${turnPlayer?.cardValues[0]}`);
     console.log(
       `revealed: meter=${payload.card.misery} results=${payload.results.length}`,
     );

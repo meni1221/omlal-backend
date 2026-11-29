@@ -48,9 +48,9 @@ describe('turn-based game', () => {
     expect(state.round?.index).toBe(1);
     expect(state.round?.playerId).toBe('p1');
     for (const player of state.players) {
-      expect(player.rangeLow).toBeGreaterThanOrEqual(1);
-      expect(player.rangeHigh).toBeLessThanOrEqual(100);
-      expect(player.rangeHigh - player.rangeLow).toBeGreaterThanOrEqual(18);
+      expect(player.cardValues).toHaveLength(2);
+      expect(player.cardValues[0]!).toBeLessThanOrEqual(player.cardValues[1]!);
+      expect(player.cardValues.every((value) => value >= 1 && value <= 100)).toBe(true);
       expect(player.cards).toBe(0);
     }
   });
@@ -62,7 +62,7 @@ describe('turn-based game', () => {
     const narrow: RoomState = {
       ...state,
       players: state.players.map((p) =>
-        p.id === 'p1' ? { ...p, rangeLow: 40, rangeHigh: 60 } : p,
+        p.id === 'p1' ? { ...p, cardValues: [40, 60] } : p,
       ),
     };
     const beforeRange = submitGuess(narrow, 'p1', 12, 1_100);
@@ -85,29 +85,29 @@ describe('turn-based game', () => {
     expect(conflict.ok).toBe(false);
   });
 
-  it('scores 2 cards when accurate inside the range, 1 when merely inside', () => {
+  it('awards one card whenever the true score is inside the range, even without an exact hit', () => {
     let state = started();
     state = {
       ...state,
-      players: state.players.map((p) => ({ ...p, rangeLow: 1, rangeHigh: 100 })),
+      players: state.players.map((p) => ({ ...p, cardValues: [1, 100] })),
     };
     const guessed = submitGuess(state, 'p1', 45, 1_100);
     if (!guessed.ok) throw new Error(guessed.error.message);
     const revealed = closeRound(guessed.value, ctx(2_000));
     if (!revealed.ok) throw new Error(revealed.error.message);
     const result = revealed.value.round!.result!;
-    expect(result.outcome).toBe('perfect');
+    expect(result.outcome).toBe('close');
     expect(result.distance).toBe(5);
-    expect(result.awarded).toBe(2);
-    expect(result.inRange).toBe(true);
-    expect(revealed.value.players.find((p) => p.id === 'p1')!.cards).toBe(2);
+    expect(result.awarded).toBe(1);
+    expect(result.correctPlacement).toBe(true);
+    expect(revealed.value.players.find((p) => p.id === 'p1')!.cards).toBe(1);
   });
 
   it('gives 1 card when the score is inside the range but the guess is farther', () => {
     let state = started();
     state = {
       ...state,
-      players: state.players.map((p) => ({ ...p, rangeLow: 1, rangeHigh: 100 })),
+      players: state.players.map((p) => ({ ...p, cardValues: [1, 100] })),
     };
     const guessed = submitGuess(state, 'p1', 65, 1_100);
     if (!guessed.ok) throw new Error(guessed.error.message);
@@ -122,7 +122,7 @@ describe('turn-based game', () => {
     state = {
       ...state,
       players: state.players.map((p) =>
-        p.id === 'p1' ? { ...p, rangeLow: 70, rangeHigh: 90 } : p,
+        p.id === 'p1' ? { ...p, cardValues: [70, 90] } : p,
       ),
     };
     const guessed = submitGuess(state, 'p1', 75, 1_100);
@@ -131,7 +131,23 @@ describe('turn-based game', () => {
     if (!revealed.ok) throw new Error(revealed.error.message);
     expect(revealed.value.round!.result!.outcome).toBe('miss');
     expect(revealed.value.round!.result!.awarded).toBe(0);
-    expect(revealed.value.round!.result!.inRange).toBe(false);
+    expect(revealed.value.round!.result!.correctPlacement).toBe(false);
+  });
+
+  it('gives 0 when the score is outside the range even if the guess was close', () => {
+    let state = started();
+    state = {
+      ...state,
+      players: state.players.map((p) =>
+        p.id === 'p1' ? { ...p, cardValues: [48, 60] } : p,
+      ),
+    };
+    const guessed = submitGuess(state, 'p1', 47, 1_100);
+    if (!guessed.ok) throw new Error(guessed.error.message);
+    const revealed = closeRound(guessed.value, ctx(2_000));
+    if (!revealed.ok) throw new Error(revealed.error.message);
+    expect(revealed.value.round!.result!.distance).toBe(3);
+    expect(revealed.value.round!.result!.awarded).toBe(0);
   });
 
   it('marks a missing guess as timeout', () => {
@@ -161,7 +177,7 @@ describe('turn-based game', () => {
     state = {
       ...state,
       players: state.players.map((p) =>
-        p.id === 'p1' ? { ...p, cards: 9, rangeLow: 1, rangeHigh: 100 } : p,
+        p.id === 'p1' ? { ...p, cards: 9, cardValues: [1, 100] } : p,
       ),
     };
     const guessed = submitGuess(state, 'p1', 50, 1_100);
@@ -208,6 +224,6 @@ describe('bots in the turn-based game', () => {
     const result = startGame(withBot.value, 'p1', ctx());
     if (!result.ok) throw new Error(result.error.message);
     const bot = result.value.players.find((p) => p.isBot)!;
-    expect(bot.rangeHigh - bot.rangeLow).toBeGreaterThanOrEqual(18);
+    expect(bot.cardValues).toHaveLength(2);
   });
 });
