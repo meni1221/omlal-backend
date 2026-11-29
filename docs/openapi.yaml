@@ -1,0 +1,913 @@
+openapi: 3.1.0
+
+info:
+  title: OMLAL (אומלל) API
+  version: 1.0.0
+  summary: Guest-only realtime party game API.
+  description: |
+    Authoritative HTTP surface for the OMLAL backend. Mirrors
+    `INTEGRATION_CONTRACT.md` v1.0 section 4.
+
+    **Hidden score rule:** `misery` is never returned by any public endpoint.
+    `PublicCard` has no `misery` property. Only `POST /api/ai/cards` (admin-only)
+    returns draft cards with `misery`, and only to the holder of the admin token.
+    During a match, `misery` is delivered exclusively over Socket.IO in the
+    `reveal` / `game_over` phases.
+
+    All bodies are JSON, validated with zod; unknown fields are stripped.
+    Every non-2xx response uses the `ErrorEnvelope` shape.
+  contact:
+    name: OMLAL backend team
+  license:
+    name: UNLICENSED
+
+servers:
+  - url: http://localhost:4000
+    description: Local development
+  - url: https://{host}
+    description: Managed Node host (TLS terminated by the platform)
+    variables:
+      host:
+        default: api.omlal.app
+        description: Deployment hostname
+
+tags:
+  - name: system
+    description: Health and public configuration
+  - name: cards
+    description: Public deck browser (never exposes misery)
+  - name: rooms
+    description: Room creation, join/reconnect, snapshot, host start
+  - name: ai
+    description: Admin-only AI card generation
+
+paths:
+  /api/health:
+    get:
+      operationId: getHealth
+      tags: [system]
+      summary: Liveness probe
+      description: Unauthenticated. Used by the platform health check and the client boot screen.
+      security: []
+      responses:
+        '200':
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/config:
+    get:
+      operationId: getAppConfig
+      tags: [system]
+      summary: Public game configuration
+      description: Unauthenticated. Returns the frozen rule constants the client renders with.
+      security: []
+      responses:
+        '200':
+          description: Game configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppConfig'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/cards:
+    get:
+      operationId: listCards
+      tags: [cards]
+      summary: Browse the public deck
+      description: |
+        Paginated deck browser. Returns `PublicCard` objects only; `misery` is
+        structurally absent from the response schema.
+      security: []
+      parameters:
+        - name: limit
+          in: query
+          description: Page size (1–50).
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - name: offset
+          in: query
+          description: Zero-based offset.
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: category
+          in: query
+          description: Exact Hebrew category match, e.g. `עבודה`.
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 40
+      responses:
+        '200':
+          description: A page of public cards
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardListResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/cards/categories:
+    get:
+      operationId: listCardCategories
+      tags: [cards]
+      summary: List deck categories
+      description: Distinct Hebrew category labels, sorted.
+      security: []
+      responses:
+        '200':
+          description: Category labels
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryListResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/rooms:
+    post:
+      operationId: createRoom
+      tags: [rooms]
+      summary: Create a room (caller becomes host)
+      description: |
+        Creates a lobby, seats the caller at position 0 and issues a guest token.
+        Rate-limited per IP.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRoomRequest'
+      responses:
+        '201':
+          description: Room created; caller is host
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/rooms/{code}/join:
+    post:
+      operationId: joinRoom
+      tags: [rooms]
+      summary: Join or reconnect to a room
+      description: |
+        New seat: omit `playerId`/`token`; the room must be in `lobby` and not full.
+        Reconnect: send `playerId` + `token`; a valid, room-scoped token restores the
+        same seat and score even after the game has started. Returns a freshly signed
+        token either way.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RoomCode'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JoinRoomRequest'
+      responses:
+        '200':
+          description: Session issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/RoomNotFound'
+        '409':
+          description: |
+            One of `ROOM_FULL`, `ROOM_STARTED` (new seat only), `NAME_TAKEN`, `CONFLICT`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/rooms/{code}:
+    get:
+      operationId: getRoomState
+      tags: [rooms]
+      summary: Public room snapshot
+      description: |
+        Unauthenticated snapshot. `round.myGuess` is always `null`, and
+        `round.revealedCard` / `round.results` are populated only in `reveal` or
+        `game_over`.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RoomCode'
+      responses:
+        '200':
+          description: Current sanitized state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomStateResponse'
+        '404':
+          $ref: '#/components/responses/RoomNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/rooms/{code}/start:
+    post:
+      operationId: startRoom
+      tags: [rooms]
+      summary: Host-only start (REST alternative to `game:start`)
+      description: |
+        Starts round 1. Requires the host's bearer token for this room.
+        The socket command `game:start` is equivalent.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RoomCode'
+      responses:
+        '200':
+          description: Round 1 started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomStateResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/RoomNotFound'
+        '409':
+          description: |
+            `NOT_ENOUGH_PLAYERS` (fewer than 2 seated) or `ROOM_STARTED`
+            (phase is not `lobby`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/ai/cards:
+    post:
+      operationId: generateAiCards
+      tags: [ai]
+      summary: Generate validated card drafts (admin only)
+      description: |
+        Admin-only. Requires the `x-admin-token` header. Returns validated drafts;
+        the live deck is mutated only when `persist: true` **and** the server has
+        `AI_ALLOW_PERSIST=true`. Draft objects are the only API payload that carries
+        `misery`, and they are never served to game clients.
+      security:
+        - adminToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiCardsRequest'
+      responses:
+        '200':
+          description: Generated drafts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiCardsResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+        '503':
+          $ref: '#/components/responses/AiDisabled'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Guest session token: `v1.<base64url(payload)>.<base64url(HMAC-SHA256)>`.
+        Room-scoped; a token for room `ABCDE` is invalid for any other room.
+        TTL 24 h by default (`TOKEN_TTL_HOURS`).
+    adminToken:
+      type: apiKey
+      in: header
+      name: x-admin-token
+      description: |
+        Static admin secret (`ADMIN_TOKEN`). Compared in constant time.
+        Required only by `POST /api/ai/cards`.
+
+  parameters:
+    RoomCode:
+      name: code
+      in: path
+      required: true
+      description: Five-character join code (A–Z, 2–9; no 0/O/1/I).
+      schema:
+        type: string
+        minLength: 5
+        maxLength: 5
+        pattern: '^[A-HJ-NP-Z2-9]{5}$'
+        example: K7M2Q
+    AdminTokenHeader:
+      name: x-admin-token
+      in: header
+      required: true
+      description: Admin secret. Mirrors the `adminToken` security scheme.
+      schema:
+        type: string
+        minLength: 1
+
+  schemas:
+    PublicCard:
+      type: object
+      additionalProperties: false
+      description: |
+        Safe for every audience, at every phase. Structurally cannot carry
+        `misery`.
+      required: [id, text, category]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: c001
+        text:
+          type: string
+          minLength: 3
+          maxLength: 280
+          description: Hebrew scenario text.
+          example: הפגישה התחילה באיחור של חצי שעה
+        category:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: Hebrew category label.
+          example: עבודה
+
+    RevealedCard:
+      type: object
+      additionalProperties: false
+      description: |
+        Public card plus the hidden score. Only ever emitted in `reveal` or
+        `game_over` (socket `round:revealed` / `state:update`). Never in REST.
+      required: [id, text, category, misery]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: c001
+        text:
+          type: string
+          minLength: 3
+          maxLength: 280
+          example: הפגישה התחילה באיחור של חצי שעה
+        category:
+          type: string
+          minLength: 1
+          maxLength: 40
+          example: עבודה
+        misery:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: Hidden score, 1–100. Reveal phase only.
+          example: 63
+
+    PlayerView:
+      type: object
+      additionalProperties: false
+      required: [id, name, avatar, cards, isHost, isReader, connected, hasGuessed]
+      properties:
+        id:
+          type: string
+          example: p_7f3a91
+        name:
+          type: string
+          minLength: 2
+          maxLength: 20
+          example: דנה
+        avatar:
+          type: string
+          description: Preset avatar id.
+          example: panda
+        cards:
+          type: integer
+          minimum: 0
+          maximum: 10
+          description: Cards won in this game.
+          example: 3
+        isHost:
+          type: boolean
+        isReader:
+          type: boolean
+          description: True for the reader of the current round.
+        connected:
+          type: boolean
+        hasGuessed:
+          type: boolean
+
+    GuessOutcome:
+      type: string
+      enum: [perfect, close, miss, timeout]
+
+    GuessResult:
+      type: object
+      additionalProperties: false
+      required: [playerId, value, distance, awarded, outcome]
+      properties:
+        playerId:
+          type: string
+          example: p_7f3a91
+        value:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100
+          description: Submitted guess, or null for a timeout.
+        distance:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 99
+          description: '`|value − misery|`, or null for a timeout.'
+        awarded:
+          type: integer
+          enum: [0, 1, 2]
+        outcome:
+          $ref: '#/components/schemas/GuessOutcome'
+
+    RoundView:
+      type: object
+      additionalProperties: false
+      required:
+        - index
+        - readerId
+        - card
+        - revealedCard
+        - myGuess
+        - submittedCount
+        - totalGuessers
+        - deadlineAt
+        - results
+      properties:
+        index:
+          type: integer
+          minimum: 1
+          description: 1-based round index.
+          example: 1
+        readerId:
+          type: string
+          example: p_7f3a91
+        card:
+          oneOf:
+            - $ref: '#/components/schemas/PublicCard'
+            - type: 'null'
+          description: Public card; null before draw.
+        revealedCard:
+          oneOf:
+            - $ref: '#/components/schemas/RevealedCard'
+            - type: 'null'
+          description: Non-null only in `reveal` / `game_over`.
+        myGuess:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100
+          description: |
+            Per-recipient projection. Always `null` on the public REST snapshot.
+        submittedCount:
+          type: integer
+          minimum: 0
+          maximum: 8
+        totalGuessers:
+          type: integer
+          minimum: 1
+          maximum: 8
+          description: Connected players frozen at round start.
+        deadlineAt:
+          type: [string, 'null']
+          format: date-time
+          description: ISO-8601 deadline, or null outside `guessing`.
+        results:
+          type: [array, 'null']
+          description: Reveal phase only; null while guessing.
+          items:
+            $ref: '#/components/schemas/GuessResult'
+
+    GameStateView:
+      type: object
+      additionalProperties: false
+      required:
+        - roomCode
+        - phase
+        - hostId
+        - players
+        - round
+        - targetCards
+        - winnerIds
+        - version
+        - updatedAt
+        - serverTime
+      properties:
+        roomCode:
+          type: string
+          minLength: 5
+          maxLength: 5
+          pattern: '^[A-HJ-NP-Z2-9]{5}$'
+          example: K7M2Q
+        phase:
+          type: string
+          enum: [lobby, guessing, reveal, game_over]
+        hostId:
+          type: string
+          example: p_7f3a91
+        players:
+          type: array
+          description: Stable join order (seat order).
+          items:
+            $ref: '#/components/schemas/PlayerView'
+        round:
+          oneOf:
+            - $ref: '#/components/schemas/RoundView'
+            - type: 'null'
+        targetCards:
+          type: integer
+          minimum: 1
+          maximum: 10
+          example: 10
+        winnerIds:
+          type: array
+          items:
+            type: string
+          description: Empty until `game_over`; ties are shared victories.
+        version:
+          type: integer
+          minimum: 0
+          format: int64
+          description: Monotonic per room. Clients ignore stale versions.
+        updatedAt:
+          type: string
+          format: date-time
+        serverTime:
+          type: string
+          format: date-time
+          description: For client clock-skew correction.
+
+    SessionResponse:
+      type: object
+      additionalProperties: false
+      required: [roomCode, playerId, token, state]
+      properties:
+        roomCode:
+          type: string
+          minLength: 5
+          maxLength: 5
+          pattern: '^[A-HJ-NP-Z2-9]{5}$'
+          example: K7M2Q
+        playerId:
+          type: string
+          example: p_7f3a91
+        token:
+          type: string
+          description: Freshly signed guest token for this room.
+          example: v1.eyJzdWIiOiJwXzdmM2E5MSJ9.signature
+        state:
+          $ref: '#/components/schemas/GameStateView'
+
+    AppConfig:
+      type: object
+      additionalProperties: false
+      required:
+        - minPlayers
+        - maxPlayers
+        - targetCards
+        - perfectRange
+        - closeRange
+        - perfectAward
+        - closeAward
+        - roundSeconds
+        - reconnectGraceSeconds
+        - aiEnabled
+        - version
+      properties:
+        minPlayers:
+          type: integer
+          example: 2
+        maxPlayers:
+          type: integer
+          example: 8
+        targetCards:
+          type: integer
+          example: 10
+        perfectRange:
+          type: integer
+          description: Absolute distance counted as a perfect guess.
+          example: 5
+        closeRange:
+          type: integer
+          description: Absolute distance counted as a close guess.
+          example: 15
+        perfectAward:
+          type: integer
+          example: 2
+        closeAward:
+          type: integer
+          example: 1
+        roundSeconds:
+          type: integer
+          example: 45
+        reconnectGraceSeconds:
+          type: integer
+          example: 60
+        aiEnabled:
+          type: boolean
+        version:
+          type: string
+          example: 1.0.0
+
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [status, version, uptimeSeconds]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        version:
+          type: string
+          example: 1.0.0
+        uptimeSeconds:
+          type: integer
+          minimum: 0
+          example: 123
+
+    CardListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicCard'
+        total:
+          type: integer
+          minimum: 0
+          example: 254
+
+    CategoryListResponse:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: string
+          example: [עבודה, משפחה, חברים]
+
+    RoomStateResponse:
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        state:
+          $ref: '#/components/schemas/GameStateView'
+
+    CreateRoomRequest:
+      type: object
+      additionalProperties: false
+      required: [name, avatar]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 20
+          example: דנה
+        avatar:
+          type: string
+          pattern: '^[a-z][a-z0-9_-]{0,23}$'
+          example: panda
+
+    JoinRoomRequest:
+      type: object
+      additionalProperties: false
+      required: [name, avatar]
+      dependentRequired:
+        playerId: [token]
+        token: [playerId]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 20
+          example: יוסי
+        avatar:
+          type: string
+          pattern: '^[a-z][a-z0-9_-]{0,23}$'
+          example: fox
+        playerId:
+          type: string
+          description: Present only when resuming an existing seat.
+          example: p_7f3a91
+        token:
+          type: string
+          description: Present only when resuming; must match `playerId` and this room.
+          example: v1.eyJzdWIiOiJwXzdmM2E5MSJ9.signature
+
+    AiCardsRequest:
+      type: object
+      additionalProperties: false
+      required: [count, category]
+      properties:
+        count:
+          type: integer
+          minimum: 1
+          maximum: 50
+          example: 5
+        category:
+          type: string
+          minLength: 1
+          maxLength: 40
+          example: עבודה
+        theme:
+          type: string
+          maxLength: 200
+          example: פגישות
+        persist:
+          type: boolean
+          default: false
+          description: Persist drafts to the live deck. Also requires AI_ALLOW_PERSIST=true.
+
+    AiCardDraft:
+      type: object
+      additionalProperties: false
+      description: Admin-only draft. The only payload allowed to carry `misery`.
+      required: [id, text, category, misery]
+      properties:
+        id:
+          type: string
+          example: ai_9f2c1d
+        text:
+          type: string
+          minLength: 3
+          maxLength: 280
+          example: הפגישה נגררה לשעה נוספת בלי סדר יום
+        category:
+          type: string
+          minLength: 1
+          maxLength: 40
+          example: עבודה
+        misery:
+          type: integer
+          minimum: 1
+          maximum: 100
+          example: 63
+
+    AiCardsResponse:
+      type: object
+      additionalProperties: false
+      required: [provider, persisted, items]
+      properties:
+        provider:
+          type: string
+          example: local
+        persisted:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiCardDraft'
+
+    ErrorCode:
+      type: string
+      enum:
+        - VALIDATION_ERROR
+        - UNAUTHORIZED
+        - FORBIDDEN
+        - NOT_FOUND
+        - ROOM_FULL
+        - ROOM_STARTED
+        - NOT_ENOUGH_PLAYERS
+        - NAME_TAKEN
+        - CONFLICT
+        - RATE_LIMITED
+        - AI_DISABLED
+        - UPSTREAM_ERROR
+        - INTERNAL
+
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              $ref: '#/components/schemas/ErrorCode'
+            message:
+              type: string
+              description: Hebrew, user-facing.
+              example: החדר מלא
+            details:
+              type: object
+              additionalProperties: true
+              description: Optional machine-readable context.
+              example:
+                maxPlayers: 8
+
+  responses:
+    ValidationError:
+      description: '`VALIDATION_ERROR` — malformed body or query.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unauthorized:
+      description: '`UNAUTHORIZED` — missing, malformed, expired or wrong-room token.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Forbidden:
+      description: '`FORBIDDEN` — authenticated but not allowed (e.g. non-host start).'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    RoomNotFound:
+      description: '`NOT_FOUND` — unknown, closed or expired room.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    RateLimited:
+      description: '`RATE_LIMITED` — too many requests.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    AiDisabled:
+      description: '`AI_DISABLED` — AI generation is turned off on this server.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    UpstreamError:
+      description: '`UPSTREAM_ERROR` — the AI provider failed or returned invalid drafts.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    InternalError:
+      description: '`INTERNAL` — unexpected server failure.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
