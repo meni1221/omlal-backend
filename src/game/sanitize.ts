@@ -23,8 +23,7 @@ function toPlayerView(state: RoomState, playerId: string): PlayerView {
     isBot: player?.isBot ?? false,
     connected: player?.connected ?? false,
     hasGuessed: Boolean(state.round?.guess && state.round.guess.playerId === playerId),
-    rangeLow: player?.rangeLow ?? 1,
-    rangeHigh: player?.rangeHigh ?? 100,
+    cardValues: player ? [...player.cardValues] : [],
   };
 }
 

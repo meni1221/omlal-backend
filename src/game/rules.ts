@@ -67,42 +67,45 @@ export interface ScoreBreakdown {
   distance: number | null;
   awarded: number;
   outcome: GuessOutcome;
-  inRange: boolean;
+  correctPlacement: boolean;
 }
 
 /**
- * Turn scoring. The player's two starting cards define a personal range.
- * - accurate (≤5) AND score inside the range → 2 cards ("perfect")
- * - score inside the range → 1 card ("close")
- * - otherwise → 0 cards ("miss")
+ * Which slot between/around the player's collected cards does a value fall into?
+ * 0 = below them all, values.length = above them all, otherwise the gap index.
  */
-export function scoreTurn(
-  guess: number | null,
-  misery: number,
-  rangeLow: number,
-  rangeHigh: number,
-): ScoreBreakdown {
-  if (guess === null) {
-    return { distance: null, awarded: 0, outcome: 'timeout', inRange: false };
-  }
-  const distance = Math.abs(guess - misery);
-  const inRange = misery >= rangeLow && misery <= rangeHigh;
-  if (inRange && distance <= RULES.perfectRange) {
-    return { distance, awarded: RULES.perfectAward, outcome: 'perfect', inRange: true };
-  }
-  if (inRange) {
-    return { distance, awarded: RULES.closeAward, outcome: 'close', inRange: true };
-  }
-  return { distance, awarded: 0, outcome: 'miss', inRange: false };
+export function slotOf(value: number, cardValues: number[]): number {
+  return cardValues.filter((card) => card < value).length;
 }
 
-/** Generates the two starting cards for a player (low + high bound). */
-export function randomRange(rng: () => number): { rangeLow: number; rangeHigh: number } {
-  const width =
-    RULES.rangeMinWidth +
-    Math.floor(rng() * (RULES.rangeMaxWidth - RULES.rangeMinWidth + 1));
-  const low = 1 + Math.floor(rng() * (100 - width));
-  return { rangeLow: low, rangeHigh: low + width };
+/**
+ * Position decides, not precision: the guess wins a card when it lands in the
+ * same slot relative to the player's cards as the true misery score.
+ */
+export function scorePlacement(
+  guess: number | null,
+  misery: number,
+  cardValues: number[],
+): ScoreBreakdown {
+  if (guess === null) {
+    return { distance: null, awarded: 0, outcome: 'timeout', correctPlacement: false };
+  }
+  const correctPlacement = slotOf(guess, cardValues) === slotOf(misery, cardValues);
+  return {
+    distance: Math.abs(guess - misery),
+    awarded: correctPlacement ? 1 : 0,
+    outcome: correctPlacement ? 'close' : 'miss',
+    correctPlacement,
+  };
+}
+
+/** Two original starting cards with distinct ratings, sorted low to high. */
+export function randomStartingCards(rng: () => number): number[] {
+  const first = 1 + Math.floor(rng() * 100);
+  const drawn = 1 + Math.floor(rng() * 100);
+  // Deterministic RNGs may return the same value twice — never loop forever.
+  const second = drawn === first ? (first === 100 ? first - 1 : first + 1) : drawn;
+  return [first, second].sort((a, b) => a - b);
 }
 
 export function isMisery(value: unknown): value is number {

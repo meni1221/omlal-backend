@@ -380,16 +380,10 @@ export class GameService {
     if (!bot || state.round.playerId !== botId || state.round.guess) return;
 
     const random = this.options.rng ?? Math.random;
-    const misery = state.round.card.misery;
-    const skilled = random() < 0.55;
-    const raw = skilled
-      ? misery + Math.round((random() - 0.5) * 24)
-      : bot.rangeLow + Math.floor(random() * (bot.rangeHigh - bot.rangeLow + 1));
-    // The bot obeys its own two starting cards, just like a human.
-    const value = Math.min(
-      bot.rangeHigh,
-      Math.max(bot.rangeLow, Math.min(100, Math.max(1, raw))),
-    );
+    // Bots place their guess relative to their own collected cards, in the dark.
+    const anchor = bot.cardValues[Math.floor(random() * bot.cardValues.length)] ?? 50;
+    const raw = anchor + Math.round((random() - 0.5) * 30);
+    const value = Math.min(100, Math.max(1, Math.round(raw)));
 
     const result = this.guess(code, botId, value);
     if (!result.ok) this.syncTimers(state);

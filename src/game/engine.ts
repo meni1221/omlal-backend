@@ -1,4 +1,4 @@
-import { BOT_NAMES, RULES, scoreTurn, randomRange } from './rules';
+import { BOT_NAMES, RULES, scorePlacement, randomStartingCards } from './rules';
 import type {
   Card,
   EngineContext,
@@ -27,8 +27,7 @@ function makePlayer(input: NewPlayer, now: number, isBot = false): Player {
     connected: true,
     joinedAt: now,
     lastSeenAt: now,
-    rangeLow: 1,
-    rangeHigh: 100,
+    cardValues: [],
     isBot,
   };
 }
@@ -216,7 +215,7 @@ export function startGame(
   const rng = ctx.rng ?? Math.random;
   const players = state.players.map((player) => ({
     ...player,
-    ...randomRange(rng),
+    cardValues: randomStartingCards(rng),
     cards: 0,
   }));
 
@@ -293,14 +292,14 @@ export function closeRound(
   if (!player) return fail('CONFLICT', 'השחקן עזב את החדר');
 
   const guess = round.guess?.value ?? null;
-  const scored = scoreTurn(guess, round.card.misery, player.rangeLow, player.rangeHigh);
+  const scored = scorePlacement(guess, round.card.misery, player.cardValues);
   const result: GuessResult = {
     playerId: player.id,
     value: guess,
     distance: scored.distance,
     awarded: scored.awarded,
     outcome: scored.outcome,
-    inRange: scored.inRange,
+    correctPlacement: scored.correctPlacement,
   };
 
   const players = state.players.map((p) => {
@@ -308,7 +307,12 @@ export function closeRound(
     const room = Math.max(0, state.targetCards - p.cards);
     const actual = Math.min(scored.awarded, room);
     result.awarded = actual;
-    return { ...p, cards: p.cards + actual };
+    // A correct placement adds the new scenario to this player's collection,
+    // making the next placement harder as the row of cards grows.
+    const cardValues = scored.correctPlacement
+      ? [...p.cardValues, round.card.misery].sort((a, b) => a - b)
+      : p.cardValues;
+    return { ...p, cards: p.cards + actual, cardValues };
   });
 
   const winnerIds = players
@@ -349,7 +353,7 @@ export function restartGame(
       {
         ...state,
         phase: 'lobby',
-        players: state.players.map((p) => ({ ...p, cards: 0 })),
+        players: state.players.map((p) => ({ ...p, cards: 0, cardValues: [] })),
         round: null,
         winnerIds: [],
         usedCardIds: [],

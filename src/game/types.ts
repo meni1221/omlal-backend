@@ -22,9 +22,8 @@ export interface Player {
   connected: boolean;
   joinedAt: number;
   lastSeenAt: number;
-  /** Two starting cards form this player's personal guessing range. */
-  rangeLow: number;
-  rangeHigh: number;
+  /** Collected scenario cards, sorted by their hidden rating. */
+  cardValues: number[];
   isBot: boolean;
 }
 
@@ -42,8 +41,8 @@ export interface GuessResult {
   distance: number | null;
   awarded: number;
   outcome: GuessOutcome;
-  /** True when the true score landed inside the player's personal range. */
-  inRange: boolean;
+  /** True when the guess landed in the same slot (relative to the player's cards). */
+  correctPlacement: boolean;
 }
 
 export interface TurnRecord {
@@ -139,8 +138,7 @@ export interface PlayerView {
   isBot: boolean;
   connected: boolean;
   hasGuessed: boolean;
-  rangeLow: number;
-  rangeHigh: number;
+  cardValues: number[];
 }
 
 export interface RoundView {
