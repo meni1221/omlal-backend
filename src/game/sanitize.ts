@@ -62,6 +62,10 @@ export function projectState(
     round: toRoundView(state, viewerId),
     targetCards: state.targetCards,
     winnerIds: [...state.winnerIds],
+    history: state.history.map((item) => ({
+      index: item.index,
+      result: { ...item.result },
+    })),
     version: state.version,
     updatedAt: new Date(state.updatedAt).toISOString(),
     serverTime: new Date(now).toISOString(),

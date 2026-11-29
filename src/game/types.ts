@@ -46,6 +46,12 @@ export interface GuessResult {
   inRange: boolean;
 }
 
+export interface TurnRecord {
+  /** 1-based turn number the guess belonged to. */
+  index: number;
+  result: GuessResult;
+}
+
 export interface Round {
   /** 1-based turn number. Each turn uses a different scenario card. */
   index: number;
@@ -71,6 +77,8 @@ export interface RoomState {
   createdAt: number;
   updatedAt: number;
   usedCardIds: string[];
+  /** All revealed turns, so the scale can keep every placed guess on screen. */
+  history: TurnRecord[];
 }
 
 export type ErrorCode =
@@ -155,6 +163,7 @@ export interface GameStateView {
   round: RoundView | null;
   targetCards: number;
   winnerIds: string[];
+  history: TurnRecord[];
   version: number;
   updatedAt: string;
   serverTime: string;

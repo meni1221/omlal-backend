@@ -588,6 +588,17 @@ components:
           type: boolean
           description: True when the true score fell inside the player's two starting cards.
 
+    TurnRecord:
+      type: object
+      additionalProperties: false
+      required: [index, result]
+      properties:
+        index:
+          type: integer
+          minimum: 1
+        result:
+          $ref: '#/components/schemas/GuessResult'
+
     RoundView:
       type: object
       additionalProperties: false
@@ -657,6 +668,7 @@ components:
         - round
         - targetCards
         - winnerIds
+        - history
         - version
         - updatedAt
         - serverTime
@@ -692,6 +704,11 @@ components:
           items:
             type: string
           description: Empty until `game_over`; ties are shared victories.
+        history:
+          type: array
+          description: Every revealed turn, so clients can keep guesses on the scale.
+          items:
+            $ref: '#/components/schemas/TurnRecord'
         version:
           type: integer
           minimum: 0

@@ -8,6 +8,7 @@ import type {
   Result,
   RoomState,
   Round,
+  TurnRecord,
 } from './types';
 import { fail, ok } from './types';
 
@@ -54,6 +55,7 @@ export function createRoom(
     createdAt: now,
     updatedAt: now,
     usedCardIds: [],
+    history: [],
   };
 }
 
@@ -313,6 +315,9 @@ export function closeRound(
     .filter((p) => p.cards >= state.targetCards)
     .map((p) => p.id);
 
+  const record: TurnRecord = { index: round.index, result };
+  const history = [...state.history.filter((item) => item.index !== round.index), record];
+
   return ok(
     touch(
       {
@@ -320,6 +325,7 @@ export function closeRound(
         players,
         phase: winnerIds.length > 0 ? 'game_over' : 'reveal',
         winnerIds,
+        history,
         round: { ...round, result, revealedAt: ctx.now },
       },
       ctx.now,
@@ -347,6 +353,7 @@ export function restartGame(
         round: null,
         winnerIds: [],
         usedCardIds: [],
+        history: [],
       },
       now,
     ),
@@ -399,6 +406,7 @@ export function removePlayer(
       round: reset ? null : round,
       phase: reset ? 'lobby' : state.phase,
       winnerIds: reset ? [] : state.winnerIds,
+      history: reset ? [] : state.history,
     },
     now,
   );
