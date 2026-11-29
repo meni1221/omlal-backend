@@ -1,5 +1,5 @@
 import { signToken, verifyToken, type TokenPayload } from '../auth/tokens';
-import { allGuessesIn, closeRound, nextRound, restartGame, revealRound, startGame, submitGuess } from '../game/engine';
+import { addBots, allGuessesIn, closeRound, nextRound, removeBot, restartGame, revealRound, startGame, submitGuess } from '../game/engine';
 import { projectState } from '../game/sanitize';
 import type { CardSource, GameError, GameStateView, Result, RoomState } from '../game/types';
 import { fail, ok } from '../game/types';
@@ -30,6 +30,10 @@ export interface ServiceOptions {
   roomTtlMs: number;
   roundSeconds: number;
   store?: RoomStore;
+  rng?: () => number;
+  /** Injectable for deterministic tests; defaults to 1.2–4.7 s of "thinking". */
+  botThinkMs?: number;
+  botThinkJitterMs?: number;
 }
 
 export interface Session {
@@ -51,6 +55,7 @@ export class GameService {
   private events: RoomEvents = noopEvents;
   private readonly roundTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly graceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly botTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly options: ServiceOptions) {
@@ -98,15 +103,59 @@ export class GameService {
 
   /* ----------------------------- commands ---------------------------- */
 
-  createRoom(input: { name: string; avatar?: string }): Result<Session> {
+  createRoom(input: { name: string; avatar?: string; bots?: number }): Result<Session> {
     const created = this.store.create({
       name: input.name,
       avatar: input.avatar ?? '',
     });
     if (!created.ok) return created;
-    const { state, player } = created.value;
+
+    let state = created.value.state;
+    if (input.bots && input.bots > 0) {
+      const withBots = addBots(
+        state,
+        input.bots,
+        this.options.now(),
+        this.options.rng,
+      );
+      if (!withBots.ok) {
+        return fail(
+          withBots.error.code,
+          withBots.error.message,
+          withBots.error.details,
+        );
+      }
+      state = this.store.save(withBots.value);
+    }
+
     this.events.state(state);
-    return ok(this.session(state, player.id));
+    return ok(this.session(state, created.value.player.id));
+  }
+
+  /** Host-only: fill the lobby with server-controlled bots. */
+  addBots(code: string, playerId: string, count: number): Result<RoomState> {
+    const state = this.requireMember(code, playerId);
+    if (!state.ok) return state;
+    if (state.value.hostId !== playerId) {
+      return fail('FORBIDDEN', 'רק המארח יכול להוסיף בוטים');
+    }
+    return this.persist(
+      addBots(state.value, count, this.options.now(), this.options.rng),
+      state.value.phase,
+    );
+  }
+
+  /** Host-only: remove a bot from the lobby. */
+  removeBot(code: string, playerId: string, botId: string): Result<RoomState> {
+    const state = this.requireMember(code, playerId);
+    if (!state.ok) return state;
+    if (state.value.hostId !== playerId) {
+      return fail('FORBIDDEN', 'רק המארח יכול להסיר בוטים');
+    }
+    return this.persist(
+      removeBot(state.value, botId, this.options.now()),
+      state.value.phase,
+    );
   }
 
   joinRoom(code: string, input: JoinInput): Result<Session & { reconnected: boolean }> {
@@ -237,8 +286,10 @@ export class GameService {
     this.clearGrace(code, playerId);
     const removed = this.store.removePlayer(code, playerId);
     if (!removed.ok) return removed;
-    if (removed.value === null) {
+    if (removed.value === null || removed.value.hostId === '') {
       this.clearRoundTimer(code);
+      this.clearBotTimers(code);
+      this.store.delete(code);
       this.events.closed(code, 'empty');
       return ok(null);
     }
@@ -278,17 +329,64 @@ export class GameService {
 
   private syncTimers(state: RoomState): void {
     this.clearRoundTimer(state.roomCode);
+    this.clearBotTimers(state.roomCode);
     if (state.phase !== 'guessing' || !state.round) return;
+
     const delay = Math.max(0, state.round.deadlineAt - this.options.now());
     const timer = setTimeout(() => this.onDeadline(state.roomCode), delay + 20);
     timer.unref?.();
     this.roundTimers.set(state.roomCode, timer);
+
+    const random = this.options.rng ?? Math.random;
+    for (const bot of state.players) {
+      if (!bot.isBot || state.round!.guesses[bot.id]) continue;
+      const key = `${state.roomCode}:${bot.id}`;
+      const botDelay =
+        (this.options.botThinkMs ?? 1_200) +
+        Math.floor(random() * (this.options.botThinkJitterMs ?? 3_500));
+      const botTimer = setTimeout(() => this.onBotGuess(state.roomCode, bot.id), botDelay);
+      botTimer.unref?.();
+      this.botTimers.set(key, botTimer);
+    }
   }
 
   private clearRoundTimer(code: string): void {
     const existing = this.roundTimers.get(code);
     if (existing) clearTimeout(existing);
     this.roundTimers.delete(code);
+  }
+
+  private clearBotTimers(code: string): void {
+    for (const [key, timer] of this.botTimers) {
+      if (key.startsWith(`${code}:`)) {
+        clearTimeout(timer);
+        this.botTimers.delete(key);
+      }
+    }
+  }
+
+  /**
+   * Bots guess like slightly imperfect humans: most of the time they land near the
+   * true score, sometimes they miss completely. They never see `misery` through a
+   * network boundary — this runs in the trusted server process only.
+   */
+  private onBotGuess(code: string, botId: string): void {
+    this.botTimers.delete(`${code}:${botId}`);
+    const state = this.store.get(code);
+    if (!state || state.phase !== 'guessing' || !state.round) return;
+    const bot = state.players.find((p) => p.id === botId && p.isBot);
+    if (!bot || state.round.guesses[botId]) return;
+
+    const random = this.options.rng ?? Math.random;
+    const misery = state.round.card.misery;
+    const skilled = random() < 0.55;
+    const raw = skilled
+      ? misery + Math.round((random() - 0.5) * 24)
+      : 1 + Math.floor(random() * 100);
+    const value = Math.min(100, Math.max(1, raw));
+
+    const result = this.guess(code, botId, value);
+    if (!result.ok) this.syncTimers(state);
   }
 
   private onDeadline(code: string): void {
@@ -329,8 +427,10 @@ export class GameService {
     if (!player || player.connected) return;
     const removed = this.store.removePlayer(code, playerId);
     if (!removed.ok) return;
-    if (removed.value === null) {
+    if (removed.value === null || removed.value.hostId === '') {
       this.clearRoundTimer(code);
+      this.clearBotTimers(code);
+      this.store.delete(code);
       this.events.closed(code, 'empty');
       return;
     }
@@ -356,8 +456,10 @@ export class GameService {
   dispose(): void {
     for (const timer of this.roundTimers.values()) clearTimeout(timer);
     for (const timer of this.graceTimers.values()) clearTimeout(timer);
+    for (const timer of this.botTimers.values()) clearTimeout(timer);
     this.roundTimers.clear();
     this.graceTimers.clear();
+    this.botTimers.clear();
     if (this.sweepTimer) clearInterval(this.sweepTimer);
     this.sweepTimer = null;
   }

@@ -173,6 +173,96 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /api/rooms/{code}/bots:
+    post:
+      operationId: addBots
+      tags: [rooms]
+      summary: Add server-controlled bots to the lobby (host only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 5
+            maxLength: 5
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [count]
+              properties:
+                count:
+                  type: integer
+                  minimum: 1
+                  maximum: 7
+      responses:
+        '200':
+          description: Bots added; returns the host's projected room state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state]
+                properties:
+                  state:
+                    $ref: '#/components/schemas/GameStateView'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Missing or invalid guest token
+        '403':
+          description: Only the host may add bots
+        '409':
+          description: Game started or room is full
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/rooms/{code}/bots/{botId}:
+    delete:
+      operationId: removeBot
+      tags: [rooms]
+      summary: Remove a bot from the lobby (host only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 5
+            maxLength: 5
+        - name: botId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Bot removed; returns the host's projected room state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state]
+                properties:
+                  state:
+                    $ref: '#/components/schemas/GameStateView'
+        '401':
+          description: Missing or invalid guest token
+        '403':
+          description: Only the host may remove bots
+        '409':
+          description: Game already started
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /api/rooms/{code}/join:
     post:
       operationId: joinRoom
@@ -422,7 +512,7 @@ components:
     PlayerView:
       type: object
       additionalProperties: false
-      required: [id, name, avatar, cards, isHost, isReader, connected, hasGuessed]
+      required: [id, name, avatar, cards, isHost, isReader, isBot, connected, hasGuessed]
       properties:
         id:
           type: string
@@ -447,6 +537,9 @@ components:
         isReader:
           type: boolean
           description: True for the reader of the current round.
+        isBot:
+          type: boolean
+          description: True for a server-controlled bot seat (no token, no socket).
         connected:
           type: boolean
         hasGuessed:
@@ -731,6 +824,12 @@ components:
           type: string
           pattern: '^[a-z][a-z0-9_-]{0,23}$'
           example: panda
+        bots:
+          type: integer
+          minimum: 0
+          maximum: 7
+          description: Number of server-controlled bots to seat in the lobby.
+          example: 2
 
     JoinRoomRequest:
       type: object

@@ -1,4 +1,4 @@
-import { RULES, scoreGuess } from './rules';
+import { BOT_NAMES, RULES, scoreGuess } from './rules';
 import type {
   EngineContext,
   GameError,
@@ -16,7 +16,7 @@ export interface NewPlayer {
   avatar: string;
 }
 
-function makePlayer(input: NewPlayer, now: number): Player {
+function makePlayer(input: NewPlayer, now: number, isBot = false): Player {
   return {
     id: input.id,
     name: input.name,
@@ -25,6 +25,7 @@ function makePlayer(input: NewPlayer, now: number): Player {
     connected: true,
     joinedAt: now,
     lastSeenAt: now,
+    isBot,
   };
 }
 
@@ -71,6 +72,87 @@ export function addPlayer(
   }
   return ok(
     touch({ ...state, players: [...state.players, makePlayer(input, now)] }, now),
+  );
+}
+
+/** Adds server-controlled bots in the lobby. Only the host may call this (service layer). */
+export function addBots(
+  state: RoomState,
+  count: number,
+  now: number,
+  rng: () => number = Math.random,
+): Result<RoomState> {
+  if (state.phase !== 'lobby') {
+    return fail('CONFLICT', 'אפשר להוסיף בוטים רק לפני תחילת המשחק');
+  }
+  if (!Number.isInteger(count) || count < 1 || count > RULES.maxPlayers - 1) {
+    return fail('VALIDATION_ERROR', 'מספר הבוטים חייב להיות בין 1 ל-7');
+  }
+  if (state.players.length + count > RULES.maxPlayers) {
+    return fail('ROOM_FULL', 'אין מספיק מקומות נוספים לבוטים', {
+      maxPlayers: RULES.maxPlayers,
+    });
+  }
+
+  const usedNames = new Set(state.players.map((p) => p.name.toLowerCase()));
+  let nextId =
+    state.players.reduce((max, p) => {
+      const parsed = Number.parseInt(p.id.replace('bot_', ''), 10);
+      return p.isBot && Number.isFinite(parsed) ? Math.max(max, parsed) : max;
+    }, 0) + 1;
+
+  const bots: Player[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const base = BOT_NAMES[Math.floor(rng() * BOT_NAMES.length) % BOT_NAMES.length]!;
+    let name: string = base;
+    let suffix = 2;
+    while (usedNames.has(name.toLowerCase())) {
+      name = `${base} ${suffix}`;
+      suffix += 1;
+    }
+    usedNames.add(name.toLowerCase());
+    bots.push(
+      makePlayer(
+        {
+          id: `bot_${nextId}`,
+          name,
+          avatar: botAvatarFor(base, rng),
+        },
+        now,
+        true,
+      ),
+    );
+    nextId += 1;
+  }
+
+  return ok(touch({ ...state, players: [...state.players, ...bots] }, now));
+}
+
+function botAvatarFor(name: string, rng: () => number): string {
+  let hash = 0;
+  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  const avatars = ['panda', 'fox', 'cat', 'frog', 'penguin', 'lion', 'koala', 'owl', 'shark', 'dino'];
+  return avatars[(hash + Math.floor(rng() * avatars.length)) % avatars.length]!;
+}
+
+/** Removes a bot in the lobby. Human players can never be removed this way. */
+export function removeBot(
+  state: RoomState,
+  botId: string,
+  now: number,
+): Result<RoomState> {
+  if (state.phase !== 'lobby') {
+    return fail('CONFLICT', 'אפשר להסיר בוטים רק לפני תחילת המשחק');
+  }
+  const bot = state.players.find((p) => p.id === botId);
+  if (!bot || !bot.isBot) {
+    return fail('FORBIDDEN', 'רק בוטים אפשר להסיר');
+  }
+  return ok(
+    touch(
+      { ...state, players: state.players.filter((p) => p.id !== botId) },
+      now,
+    ),
   );
 }
 
@@ -314,7 +396,9 @@ export function removePlayer(
   const players = state.players.filter((p) => p.id !== playerId);
   let hostId = state.hostId;
   if (hostId === playerId) {
-    hostId = (players.find((p) => p.connected) ?? players[0])?.id ?? '';
+    // A bot must never become host: there is nobody to drive the lobby UI.
+    const humans = players.filter((p) => !p.isBot);
+    hostId = (humans.find((p) => p.connected) ?? humans[0])?.id ?? '';
   }
 
   let round = state.round;

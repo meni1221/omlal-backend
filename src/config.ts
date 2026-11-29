@@ -10,7 +10,9 @@ const booleanish = z
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-  CORS_ORIGINS: z.string().default('http://localhost:5173'),
+  CORS_ORIGINS: z
+    .string()
+    .default('http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173'),
   AUTH_SECRET: z.string().default('dev-only-change-me-0123456789abcdef'),
   TOKEN_TTL_HOURS: z.coerce.number().int().min(1).max(24 * 30).default(24),
   ROUND_SECONDS: z.coerce.number().int().min(10).max(180).default(RULES.roundSeconds),

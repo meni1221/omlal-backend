@@ -25,6 +25,22 @@ export const AVATARS = [
   'dino',
 ] as const;
 
+/** Hebrew bot personas used when a player chooses to play against bots. */
+export const BOT_NAMES = [
+  'אומללית',
+  'שמעון',
+  'דפנה',
+  'חיים',
+  'נועה',
+  'אהרון',
+  'גילי',
+  'רבקה',
+  'יואב',
+  'שולה',
+  'איתמר',
+  'לאה',
+] as const;
+
 export const CATEGORIES = [
   'עבודה',
   'משפחה',

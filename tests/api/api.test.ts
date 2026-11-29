@@ -166,6 +166,77 @@ describe('rooms', () => {
   });
 });
 
+describe('bots', () => {
+  it('creates a room pre-seated with bots', async () => {
+    const response = await api
+      .post('/api/rooms')
+      .send({ name: 'דנה', avatar: 'panda', bots: 2 })
+      .expect(201);
+    expect(response.body.state.players).toHaveLength(3);
+    expect(response.body.state.players.filter((p: { isBot: boolean }) => p.isBot)).toHaveLength(2);
+    expect(JSON.stringify(response.body.state)).not.toContain('misery');
+  });
+
+  it('lets only the host add and remove bots in the lobby', async () => {
+    const host = await api
+      .post('/api/rooms')
+      .send({ name: 'דנה', bots: 1 })
+      .expect(201);
+    const code = host.body.roomCode as string;
+    const guest = await api
+      .post(`/api/rooms/${code}/join`)
+      .send({ name: 'יוסי' })
+      .expect(200);
+
+    const denied = await api
+      .post(`/api/rooms/${code}/bots`)
+      .set('authorization', `Bearer ${guest.body.token}`)
+      .send({ count: 1 })
+      .expect(403);
+    expect(denied.body.error.code).toBe('FORBIDDEN');
+
+    const added = await api
+      .post(`/api/rooms/${code}/bots`)
+      .set('authorization', `Bearer ${host.body.token}`)
+      .send({ count: 2 })
+      .expect(200);
+    expect(added.body.state.players).toHaveLength(5);
+
+    const botId = added.body.state.players.find((p: { isBot: boolean }) => p.isBot).id;
+    const removed = await api
+      .delete(`/api/rooms/${code}/bots/${botId}`)
+      .set('authorization', `Bearer ${host.body.token}`)
+      .expect(200);
+    expect(removed.body.state.players).toHaveLength(4);
+
+    const human = await api
+      .delete(`/api/rooms/${code}/bots/${host.body.playerId}`)
+      .set('authorization', `Bearer ${host.body.token}`)
+      .expect(403);
+    expect(human.body.error.code).toBe('FORBIDDEN');
+  });
+
+  it('rejects bot management after the game starts', async () => {
+    const host = await api
+      .post('/api/rooms')
+      .send({ name: 'דנה', bots: 1 })
+      .expect(201);
+    const code = host.body.roomCode as string;
+    await api
+      .post(`/api/rooms/${code}/start`)
+      .set('authorization', `Bearer ${host.body.token}`)
+      .send({})
+      .expect(200);
+
+    const response = await api
+      .post(`/api/rooms/${code}/bots`)
+      .set('authorization', `Bearer ${host.body.token}`)
+      .send({ count: 1 })
+      .expect(409);
+    expect(response.body.error.code).toBe('CONFLICT');
+  });
+});
+
 describe('ai endpoint', () => {
   it('is disabled by default', async () => {
     const response = await api

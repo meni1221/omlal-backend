@@ -34,6 +34,13 @@ const createRoomBody = z
   .object({
     name: z.string().min(1).max(40),
     avatar: z.string().max(24).optional(),
+    bots: z.number().int().min(0).max(7).optional(),
+  })
+  .strict();
+
+const botsBody = z
+  .object({
+    count: z.number().int().min(1).max(7),
   })
   .strict();
 
@@ -166,11 +173,15 @@ export function createApiRouter(deps: ApiDeps): Router {
     },
   );
 
-  router.get('/rooms/:code', (req, res) => {
+  router.get(
+    '/rooms/:code',
+    limiter(deps, 120, 'יותר מדי בקשות לחדר'),
+    (req, res) => {
     const state = service.getRoom(req.params.code ?? '');
     if (!state.ok) return sendError(res, state.error);
     res.json({ state: projectState(state.value, null, now()) });
-  });
+    },
+  );
 
   router.post('/rooms/:code/start', (req, res) => {
     const token = bearer(req);
@@ -185,6 +196,41 @@ export function createApiRouter(deps: ApiDeps): Router {
     const started = service.start(code, payload.sub);
     if (!started.ok) return sendError(res, started.error);
     res.json({ state: projectState(started.value, payload.sub, now()) });
+  });
+
+  router.post('/rooms/:code/bots', (req, res) => {
+    const payload = service.authenticate(bearer(req));
+    if (!payload) {
+      return sendError(res, { code: 'UNAUTHORIZED', message: 'נדרשת התחברות' });
+    }
+    const code = (req.params.code ?? '').toUpperCase();
+    if (payload.room !== code) {
+      return sendError(res, { code: 'FORBIDDEN', message: 'אין לך גישה לחדר הזה' });
+    }
+    const parsed = botsBody.safeParse(req.body);
+    if (!parsed.success) {
+      return sendError(res, {
+        code: 'VALIDATION_ERROR',
+        message: 'מספר בוטים חייב להיות בין 1 ל-7',
+      });
+    }
+    const result = service.addBots(code, payload.sub, parsed.data.count);
+    if (!result.ok) return sendError(res, result.error);
+    res.json({ state: projectState(result.value, payload.sub, now()) });
+  });
+
+  router.delete('/rooms/:code/bots/:botId', (req, res) => {
+    const payload = service.authenticate(bearer(req));
+    if (!payload) {
+      return sendError(res, { code: 'UNAUTHORIZED', message: 'נדרשת התחברות' });
+    }
+    const code = (req.params.code ?? '').toUpperCase();
+    if (payload.room !== code) {
+      return sendError(res, { code: 'FORBIDDEN', message: 'אין לך גישה לחדר הזה' });
+    }
+    const result = service.removeBot(code, payload.sub, req.params.botId ?? '');
+    if (!result.ok) return sendError(res, result.error);
+    res.json({ state: projectState(result.value, payload.sub, now()) });
   });
 
   router.post(

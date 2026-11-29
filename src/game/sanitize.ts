@@ -20,6 +20,7 @@ function toPlayerView(state: RoomState, playerId: string): PlayerView {
     cards: player?.cards ?? 0,
     isHost: player?.id === state.hostId,
     isReader: Boolean(state.round && state.round.readerId === player?.id),
+    isBot: player?.isBot ?? false,
     connected: player?.connected ?? false,
     hasGuessed: Boolean(state.round?.guesses[playerId]),
   };

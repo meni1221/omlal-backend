@@ -22,6 +22,8 @@ export interface Player {
   connected: boolean;
   joinedAt: number;
   lastSeenAt: number;
+  /** Server-controlled bot. Bots never hold a token or socket. */
+  isBot: boolean;
 }
 
 export interface Guess {
@@ -126,6 +128,7 @@ export interface PlayerView {
   cards: number;
   isHost: boolean;
   isReader: boolean;
+  isBot: boolean;
   connected: boolean;
   hasGuessed: boolean;
 }
