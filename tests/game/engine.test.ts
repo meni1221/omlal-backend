@@ -7,6 +7,7 @@ import {
   nextRound,
   pauseGame,
   removeBot,
+  revealRound,
   removePlayer,
   restartGame,
   startGame,
@@ -162,6 +163,7 @@ describe('turn-based game', () => {
     const blocked = submitGuess(paused.value, 'p1', 50, 1_200);
     expect(blocked.ok).toBe(false);
     if (!blocked.ok) expect(blocked.error.code).toBe('CONFLICT');
+    expect(revealRound(paused.value, ctx(1_200)).ok).toBe(false);
 
     const resumed = pauseGame(paused.value, 'p1', false, 2_000);
     if (!resumed.ok) throw new Error(resumed.error.message);

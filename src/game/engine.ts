@@ -229,6 +229,7 @@ export function nextRound(
   state: RoomState,
   ctx: EngineContext,
 ): Result<RoomState> {
+  if (state.paused) return fail('CONFLICT', 'המשחק מושהה — ממתינים למארח');
   if (state.phase !== 'reveal' || !state.round) {
     return fail('CONFLICT', 'אפשר לפתוח תור חדש רק אחרי חשיפה');
   }
@@ -319,6 +320,7 @@ export function revealRound(
   state: RoomState,
   ctx: EngineContext,
 ): Result<RoomState> {
+  if (state.paused) return fail('CONFLICT', 'המשחק מושהה — לא חושפים');
   if (state.phase !== 'guessing' || !state.round) {
     return fail('CONFLICT', 'אין תור פתוח לחשיפה');
   }
