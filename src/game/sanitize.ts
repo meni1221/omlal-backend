@@ -24,6 +24,7 @@ function toPlayerView(state: RoomState, playerId: string): PlayerView {
     connected: player?.connected ?? false,
     hasGuessed: Boolean(state.round?.guess && state.round.guess.playerId === playerId),
     cardValues: player ? [...player.cardValues] : [],
+    guessedCards: player ? player.guessedCards.map((card) => ({ ...card })) : [],
   };
 }
 
@@ -65,6 +66,8 @@ export function projectState(
       index: item.index,
       result: { ...item.result },
     })),
+    paused: state.paused,
+    pausedRemainingMs: state.pausedRemainingMs,
     version: state.version,
     updatedAt: new Date(state.updatedAt).toISOString(),
     serverTime: new Date(now).toISOString(),

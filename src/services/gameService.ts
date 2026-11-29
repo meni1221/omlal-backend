@@ -1,5 +1,5 @@
 import { signToken, verifyToken, type TokenPayload } from '../auth/tokens';
-import { addBots, closeRound, nextRound, removeBot, restartGame, revealRound, startGame, submitGuess } from '../game/engine';
+import { addBots, closeRound, nextRound, pauseGame, removeBot, restartGame, revealRound, startGame, submitGuess } from '../game/engine';
 import { projectState } from '../game/sanitize';
 import type { CardSource, GameError, GameStateView, Result, RoomState } from '../game/types';
 import { fail, ok } from '../game/types';
@@ -141,6 +141,16 @@ export class GameService {
     }
     return this.persist(
       addBots(state.value, count, this.options.now(), this.options.rng),
+      state.value.phase,
+    );
+  }
+
+  /** Host-only pause/resume of an active game. */
+  setPause(code: string, playerId: string, paused: boolean): Result<RoomState> {
+    const state = this.requireMember(code, playerId);
+    if (!state.ok) return state;
+    return this.persist(
+      pauseGame(state.value, playerId, paused, this.options.now()),
       state.value.phase,
     );
   }
@@ -332,7 +342,7 @@ export class GameService {
   private syncTimers(state: RoomState): void {
     this.clearRoundTimer(state.roomCode);
     this.clearBotTimers(state.roomCode);
-    if (state.phase !== 'guessing' || !state.round) return;
+    if (state.paused || state.phase !== 'guessing' || !state.round) return;
 
     const delay = Math.max(0, state.round.deadlineAt - this.options.now());
     const timer = setTimeout(() => this.onDeadline(state.roomCode), delay + 20);

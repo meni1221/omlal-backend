@@ -28,6 +28,7 @@ function makePlayer(input: NewPlayer, now: number, isBot = false): Player {
     joinedAt: now,
     lastSeenAt: now,
     cardValues: [],
+    guessedCards: [],
     isBot,
   };
 }
@@ -55,6 +56,8 @@ export function createRoom(
     updatedAt: now,
     usedCardIds: [],
     history: [],
+    paused: false,
+    pausedRemainingMs: null,
   };
 }
 
@@ -244,6 +247,7 @@ export function submitGuess(
   if (state.phase !== 'guessing' || !state.round) {
     return fail('CONFLICT', 'לא נמצאים בשלב ניחושים');
   }
+  if (state.paused) return fail('CONFLICT', 'המשחק מושהה — ממתינים למארח');
   if (state.round.playerId !== playerId) {
     return fail('FORBIDDEN', 'עכשיו התור של שחקן אחר');
   }
@@ -269,6 +273,46 @@ export function submitGuess(
       now,
     ),
   );
+}
+
+/** Host-only pause: freezes the round clock; guesses are blocked while paused. */
+export function pauseGame(
+  state: RoomState,
+  actorId: string,
+  paused: boolean,
+  now: number,
+): Result<RoomState> {
+  if (actorId !== state.hostId) {
+    return fail('FORBIDDEN', 'רק המארח יכול לעצור או להמשיך את המשחק');
+  }
+  if (state.phase === 'lobby' || state.phase === 'game_over') {
+    return fail('CONFLICT', 'אין משחק פעיל לעצור');
+  }
+
+  if (paused && !state.paused) {
+    const remaining =
+      state.round && state.phase === 'guessing'
+        ? Math.max(0, state.round.deadlineAt - now)
+        : null;
+    return ok(
+      touch({ ...state, paused: true, pausedRemainingMs: remaining }, now),
+    );
+  }
+  if (!paused && state.paused) {
+    const round = state.round
+      ? {
+          ...state.round,
+          deadlineAt:
+            state.phase === 'guessing' && state.pausedRemainingMs !== null
+              ? now + state.pausedRemainingMs
+              : state.round.deadlineAt,
+        }
+      : state.round;
+    return ok(
+      touch({ ...state, round, paused: false, pausedRemainingMs: null }, now),
+    );
+  }
+  return ok(state);
 }
 
 export function revealRound(
@@ -312,7 +356,10 @@ export function closeRound(
     const cardValues = scored.correctPlacement
       ? [...p.cardValues, round.card.misery].sort((a, b) => a - b)
       : p.cardValues;
-    return { ...p, cards: p.cards + actual, cardValues };
+    const guessedCards = guess
+      ? [...p.guessedCards, { id: round.card.id, text: round.card.text, category: round.card.category }]
+      : p.guessedCards;
+    return { ...p, cards: p.cards + actual, cardValues, guessedCards };
   });
 
   const winnerIds = players
@@ -353,7 +400,14 @@ export function restartGame(
       {
         ...state,
         phase: 'lobby',
-        players: state.players.map((p) => ({ ...p, cards: 0, cardValues: [] })),
+        players: state.players.map((p) => ({
+          ...p,
+          cards: 0,
+          cardValues: [],
+          guessedCards: [],
+        })),
+        paused: false,
+        pausedRemainingMs: null,
         round: null,
         winnerIds: [],
         usedCardIds: [],

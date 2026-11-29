@@ -5,6 +5,7 @@ import {
   closeRound,
   createRoom,
   nextRound,
+  pauseGame,
   removeBot,
   removePlayer,
   restartGame,
@@ -148,6 +149,24 @@ describe('turn-based game', () => {
     if (!revealed.ok) throw new Error(revealed.error.message);
     expect(revealed.value.round!.result!.distance).toBe(3);
     expect(revealed.value.round!.result!.awarded).toBe(0);
+  });
+
+  it('lets only the host pause, freezes guesses and resumes with the time left', () => {
+    const state = started();
+    expect(pauseGame(state, 'p2', true, 1_100).ok).toBe(false);
+
+    const paused = pauseGame(state, 'p1', true, 1_100);
+    if (!paused.ok) throw new Error(paused.error.message);
+    expect(paused.value.paused).toBe(true);
+    expect(paused.value.pausedRemainingMs).toBe(44_900);
+    const blocked = submitGuess(paused.value, 'p1', 50, 1_200);
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.error.code).toBe('CONFLICT');
+
+    const resumed = pauseGame(paused.value, 'p1', false, 2_000);
+    if (!resumed.ok) throw new Error(resumed.error.message);
+    expect(resumed.value.paused).toBe(false);
+    expect(resumed.value.round!.deadlineAt).toBe(46_900);
   });
 
   it('marks a missing guess as timeout', () => {

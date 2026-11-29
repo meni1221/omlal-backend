@@ -236,6 +236,14 @@ export function attachRealtime(io: Server, deps: HandlerDeps): Broadcaster {
       replyState(ack, result.value, bound.playerId);
     });
 
+    register(socket, 'game:pause', (body, ack) => {
+      const bound = requireBound(socket, body, ack);
+      if (!bound) return;
+      const result = deps.service.setPause(bound.roomCode, bound.playerId, body.paused === true);
+      if (!result.ok) return replyError(ack, result.error);
+      replyState(ack, result.value, bound.playerId);
+    });
+
     register(socket, 'room:leave', (body, ack) => {
       const bound = requireBound(socket, body, ack);
       if (!bound) return;

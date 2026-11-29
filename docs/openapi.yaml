@@ -512,7 +512,7 @@ components:
     PlayerView:
       type: object
       additionalProperties: false
-      required: [id, name, avatar, cards, isHost, isReader, isBot, connected, hasGuessed, cardValues]
+      required: [id, name, avatar, cards, isHost, isReader, isBot, connected, hasGuessed, cardValues, guessedCards]
       properties:
         id:
           type: string
@@ -544,6 +544,11 @@ components:
           type: boolean
         hasGuessed:
           type: boolean
+        guessedCards:
+          type: array
+          description: Public texts of every scenario this player has guessed.
+          items:
+            $ref: '#/components/schemas/PublicCard'
         cardValues:
           type: array
           description: Sorted ratings of the player's collected cards (gaps decide scoring).
@@ -665,6 +670,8 @@ components:
         - targetCards
         - winnerIds
         - history
+        - paused
+        - pausedRemainingMs
         - version
         - updatedAt
         - serverTime
@@ -705,6 +712,12 @@ components:
           description: Every revealed turn, so clients can keep guesses on the scale.
           items:
             $ref: '#/components/schemas/TurnRecord'
+        paused:
+          type: boolean
+          description: Host has paused the game; guesses and timers are frozen.
+        pausedRemainingMs:
+          type: [integer, 'null']
+          description: Round time left when the pause started.
         version:
           type: integer
           minimum: 0

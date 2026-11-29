@@ -24,6 +24,8 @@ export interface Player {
   lastSeenAt: number;
   /** Collected scenario cards, sorted by their hidden rating. */
   cardValues: number[];
+  /** Texts of every scenario this player has already guessed. */
+  guessedCards: PublicCard[];
   isBot: boolean;
 }
 
@@ -78,6 +80,9 @@ export interface RoomState {
   usedCardIds: string[];
   /** All revealed turns, so the scale can keep every placed guess on screen. */
   history: TurnRecord[];
+  /** Host-controlled pause freezes the round clock and blocks guesses. */
+  paused: boolean;
+  pausedRemainingMs: number | null;
 }
 
 export type ErrorCode =
@@ -139,6 +144,7 @@ export interface PlayerView {
   connected: boolean;
   hasGuessed: boolean;
   cardValues: number[];
+  guessedCards: PublicCard[];
 }
 
 export interface RoundView {
@@ -162,6 +168,8 @@ export interface GameStateView {
   targetCards: number;
   winnerIds: string[];
   history: TurnRecord[];
+  paused: boolean;
+  pausedRemainingMs: number | null;
   version: number;
   updatedAt: string;
   serverTime: string;
