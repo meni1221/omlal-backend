@@ -1,5 +1,6 @@
-import { BOT_NAMES, RULES, scoreGuess } from './rules';
+import { BOT_NAMES, RULES, scoreTurn, randomRange } from './rules';
 import type {
+  Card,
   EngineContext,
   GameError,
   GuessResult,
@@ -25,11 +26,12 @@ function makePlayer(input: NewPlayer, now: number, isBot = false): Player {
     connected: true,
     joinedAt: now,
     lastSeenAt: now,
+    rangeLow: 1,
+    rangeHigh: 100,
     isBot,
   };
 }
 
-/** Bumps version + updatedAt on every state transition. */
 function touch(state: RoomState, now: number): RoomState {
   return { ...state, version: state.version + 1, updatedAt: now };
 }
@@ -70,12 +72,9 @@ export function addPlayer(
   if (state.players.some((p) => p.name.trim().toLowerCase() === normalized)) {
     return fail('NAME_TAKEN', 'השם הזה כבר תפוס בחדר');
   }
-  return ok(
-    touch({ ...state, players: [...state.players, makePlayer(input, now)] }, now),
-  );
+  return ok(touch({ ...state, players: [...state.players, makePlayer(input, now)] }, now));
 }
 
-/** Adds server-controlled bots in the lobby. Only the host may call this (service layer). */
 export function addBots(
   state: RoomState,
   count: number,
@@ -89,9 +88,7 @@ export function addBots(
     return fail('VALIDATION_ERROR', 'מספר הבוטים חייב להיות בין 1 ל-7');
   }
   if (state.players.length + count > RULES.maxPlayers) {
-    return fail('ROOM_FULL', 'אין מספיק מקומות נוספים לבוטים', {
-      maxPlayers: RULES.maxPlayers,
-    });
+    return fail('ROOM_FULL', 'אין מספיק מקומות נוספים לבוטים');
   }
 
   const usedNames = new Set(state.players.map((p) => p.name.toLowerCase()));
@@ -111,31 +108,32 @@ export function addBots(
       suffix += 1;
     }
     usedNames.add(name.toLowerCase());
+    const avatars = [...AVATARS_LIST];
     bots.push(
       makePlayer(
-        {
-          id: `bot_${nextId}`,
-          name,
-          avatar: botAvatarFor(base, rng),
-        },
+        { id: `bot_${nextId}`, name, avatar: avatars[Math.floor(rng() * avatars.length)]! },
         now,
         true,
       ),
     );
     nextId += 1;
   }
-
   return ok(touch({ ...state, players: [...state.players, ...bots] }, now));
 }
 
-function botAvatarFor(name: string, rng: () => number): string {
-  let hash = 0;
-  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  const avatars = ['panda', 'fox', 'cat', 'frog', 'penguin', 'lion', 'koala', 'owl', 'shark', 'dino'];
-  return avatars[(hash + Math.floor(rng() * avatars.length)) % avatars.length]!;
-}
+const AVATARS_LIST = [
+  'panda',
+  'fox',
+  'cat',
+  'frog',
+  'penguin',
+  'lion',
+  'koala',
+  'owl',
+  'shark',
+  'dino',
+] as const;
 
-/** Removes a bot in the lobby. Human players can never be removed this way. */
 export function removeBot(
   state: RoomState,
   botId: string,
@@ -145,36 +143,30 @@ export function removeBot(
     return fail('CONFLICT', 'אפשר להסיר בוטים רק לפני תחילת המשחק');
   }
   const bot = state.players.find((p) => p.id === botId);
-  if (!bot || !bot.isBot) {
-    return fail('FORBIDDEN', 'רק בוטים אפשר להסיר');
-  }
+  if (!bot || !bot.isBot) return fail('FORBIDDEN', 'רק בוטים אפשר להסיר');
   return ok(
-    touch(
-      { ...state, players: state.players.filter((p) => p.id !== botId) },
-      now,
-    ),
+    touch({ ...state, players: state.players.filter((p) => p.id !== botId) }, now),
   );
 }
 
-function pickReader(players: Player[], index: number): Player | null {
+function pickTurnPlayer(players: Player[], index: number): Player | null {
   if (players.length === 0) return null;
   const connected = players.filter((p) => p.connected);
   const pool = connected.length > 0 ? connected : players;
   return pool[(index - 1) % pool.length] ?? null;
 }
 
-function beginRound(
+function beginTurn(
   state: RoomState,
   index: number,
   ctx: EngineContext,
 ): Result<RoomState> {
-  const reader = pickReader(state.players, index);
-  if (!reader) return fail('INTERNAL', 'אין שחקנים בסיבוב');
+  const player = pickTurnPlayer(state.players, index);
+  if (!player) return fail('INTERNAL', 'אין שחקנים בתור');
 
   let used = state.usedCardIds;
   let card = ctx.cards.draw(used);
   if (!card) {
-    // Deck exhausted: recycle, never repeat the same card twice in a row.
     used = [];
     card = ctx.cards.draw([]);
   }
@@ -182,14 +174,13 @@ function beginRound(
 
   const round: Round = {
     index,
-    readerId: reader.id,
+    playerId: player.id,
     card,
-    guesses: {},
+    guess: null,
     startedAt: ctx.now,
     deadlineAt: ctx.now + (ctx.roundSeconds ?? RULES.roundSeconds) * 1000,
     revealedAt: null,
-    results: null,
-    totalGuessers: state.players.filter((p) => p.connected).length,
+    result: null,
   };
 
   return ok(
@@ -214,15 +205,20 @@ export function startGame(
   if (actorId !== state.hostId) {
     return fail('FORBIDDEN', 'רק המארח יכול להתחיל את המשחק');
   }
-  if (state.phase !== 'lobby') {
-    return fail('ROOM_STARTED', 'המשחק כבר התחיל');
-  }
+  if (state.phase !== 'lobby') return fail('ROOM_STARTED', 'המשחק כבר התחיל');
   if (state.players.length < RULES.minPlayers) {
-    return fail('NOT_ENOUGH_PLAYERS', 'צריך לפחות שני שחקנים כדי להתחיל', {
-      minPlayers: RULES.minPlayers,
-    });
+    return fail('NOT_ENOUGH_PLAYERS', 'צריך לפחות שני שחקנים כדי להתחיל');
   }
-  return beginRound(state, 1, ctx);
+
+  // Two starting cards per player = their personal misery range.
+  const rng = ctx.rng ?? Math.random;
+  const players = state.players.map((player) => ({
+    ...player,
+    ...randomRange(rng),
+    cards: 0,
+  }));
+
+  return beginTurn({ ...state, players }, 1, ctx);
 }
 
 export function nextRound(
@@ -230,12 +226,12 @@ export function nextRound(
   ctx: EngineContext,
 ): Result<RoomState> {
   if (state.phase !== 'reveal' || !state.round) {
-    return fail('CONFLICT', 'אפשר להתחיל סיבוב חדש רק אחרי חשיפה');
+    return fail('CONFLICT', 'אפשר לפתוח תור חדש רק אחרי חשיפה');
   }
   if (state.players.length < RULES.minPlayers) {
     return fail('NOT_ENOUGH_PLAYERS', 'צריך לפחות שני שחקנים כדי להמשיך');
   }
-  return beginRound(state, state.round.index + 1, ctx);
+  return beginTurn(state, state.round.index + 1, ctx);
 }
 
 export function submitGuess(
@@ -247,31 +243,35 @@ export function submitGuess(
   if (state.phase !== 'guessing' || !state.round) {
     return fail('CONFLICT', 'לא נמצאים בשלב ניחושים');
   }
+  if (state.round.playerId !== playerId) {
+    return fail('FORBIDDEN', 'עכשיו התור של שחקן אחר');
+  }
   const player = state.players.find((p) => p.id === playerId);
   if (!player) return fail('FORBIDDEN', 'אתה לא משתתף בחדר הזה');
   if (!Number.isInteger(value) || value < 1 || value > 100) {
     return fail('VALIDATION_ERROR', 'הניחוש חייב להיות מספר שלם בין 1 ל-100');
   }
-
-  const existing = state.round.guesses[playerId];
-  if (existing) {
-    // Idempotent replay, conflicting change is rejected.
-    if (existing.value === value) return ok(state);
-    return fail('CONFLICT', 'כבר שלחת ניחוש אחר בסיבוב הזה');
+  if (value < player.rangeLow || value > player.rangeHigh) {
+    return fail('VALIDATION_ERROR', 'הניחוש חייב להיות בתוך הטווח של הקלפים שלך', {
+      rangeLow: player.rangeLow,
+      rangeHigh: player.rangeHigh,
+    });
   }
 
-  const guesses = {
-    ...state.round.guesses,
-    [playerId]: { playerId, value, submittedAt: now },
-  };
-  return ok(touch({ ...state, round: { ...state.round, guesses } }, now));
-}
+  if (state.round.guess) {
+    if (state.round.guess.value === value) return ok(state);
+    return fail('CONFLICT', 'כבר שלחת ניחוש בתור הזה');
+  }
 
-export function allGuessesIn(state: RoomState): boolean {
-  if (!state.round) return false;
-  const connected = state.players.filter((p) => p.connected);
-  if (connected.length === 0) return false;
-  return connected.every((p) => Boolean(state.round?.guesses[p.id]));
+  return ok(
+    touch(
+      {
+        ...state,
+        round: { ...state.round, guess: { playerId, value, submittedAt: now } },
+      },
+      now,
+    ),
+  );
 }
 
 export function revealRound(
@@ -279,11 +279,7 @@ export function revealRound(
   ctx: EngineContext,
 ): Result<RoomState> {
   if (state.phase !== 'guessing' || !state.round) {
-    return fail('CONFLICT', 'אין סיבוב פתוח לחשיפה');
-  }
-  const deadlinePassed = ctx.now >= state.round.deadlineAt;
-  if (!allGuessesIn(state) && !deadlinePassed) {
-    return fail('CONFLICT', 'עוד לא כל השחקנים ניחשו');
+    return fail('CONFLICT', 'אין תור פתוח לחשיפה');
   }
   return closeRound(state, ctx);
 }
@@ -293,38 +289,28 @@ export function closeRound(
   ctx: EngineContext,
 ): Result<RoomState> {
   const round = state.round;
-  if (!round) return fail('CONFLICT', 'אין סיבוב פתוח');
+  if (!round) return fail('CONFLICT', 'אין תור פתוח');
 
-  const misery = round.card.misery;
-  const results: GuessResult[] = state.players.map((player) => {
-    const guess = round.guesses[player.id];
-    const scored = scoreGuess(guess ? guess.value : null, misery);
-    return {
-      playerId: player.id,
-      value: guess ? guess.value : null,
-      distance: scored.distance,
-      awarded: scored.awarded,
-      outcome: scored.outcome,
-    };
-  });
+  const player = state.players.find((p) => p.id === round.playerId);
+  if (!player) return fail('CONFLICT', 'השחקן עזב את החדר');
 
-  // Reader bonus: the scenario was genuinely hard to judge.
-  const othersScored = results.some(
-    (r) => r.playerId !== round.readerId && r.awarded > 0,
-  );
-  if (!othersScored) {
-    const readerResult = results.find((r) => r.playerId === round.readerId);
-    if (readerResult) readerResult.awarded += 1;
-  }
+  const guess = round.guess?.value ?? null;
+  const scored = scoreTurn(guess, round.card.misery, player.rangeLow, player.rangeHigh);
+  const result: GuessResult = {
+    playerId: player.id,
+    value: guess,
+    distance: scored.distance,
+    awarded: scored.awarded,
+    outcome: scored.outcome,
+    inRange: scored.inRange,
+  };
 
-  // Award cards, capped at the target so totals never exceed 10.
-  const players = state.players.map((player) => {
-    const result = results.find((r) => r.playerId === player.id);
-    if (!result) return player;
-    const room = Math.max(0, state.targetCards - player.cards);
-    const actual = Math.min(result.awarded, room);
+  const players = state.players.map((p) => {
+    if (p.id !== player.id) return p;
+    const room = Math.max(0, state.targetCards - p.cards);
+    const actual = Math.min(scored.awarded, room);
     result.awarded = actual;
-    return { ...player, cards: player.cards + actual };
+    return { ...p, cards: p.cards + actual };
   });
 
   const winnerIds = players
@@ -338,7 +324,7 @@ export function closeRound(
         players,
         phase: winnerIds.length > 0 ? 'game_over' : 'reveal',
         winnerIds,
-        round: { ...round, results, revealedAt: ctx.now },
+        round: { ...round, result, revealedAt: ctx.now },
       },
       ctx.now,
     ),
@@ -396,19 +382,14 @@ export function removePlayer(
   const players = state.players.filter((p) => p.id !== playerId);
   let hostId = state.hostId;
   if (hostId === playerId) {
-    // A bot must never become host: there is nobody to drive the lobby UI.
     const humans = players.filter((p) => !p.isBot);
     hostId = (humans.find((p) => p.connected) ?? humans[0])?.id ?? '';
   }
 
   let round = state.round;
-  if (round) {
-    const { [playerId]: _removed, ...guesses } = round.guesses;
-    round = { ...round, guesses };
-    if (round.readerId === playerId) {
-      const replacement = pickReader(players, round.index);
-      if (replacement) round = { ...round, readerId: replacement.id };
-    }
+  if (round && round.playerId === playerId) {
+    const replacement = pickTurnPlayer(players, round.index);
+    if (replacement) round = { ...round, playerId: replacement.id, guess: null };
   }
 
   const tooFew = players.length < RULES.minPlayers;

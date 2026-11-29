@@ -10,6 +10,9 @@ export const RULES = {
   closeAward: 1,
   roundSeconds: 45,
   reconnectGraceSeconds: 60,
+  /** Width of the two starting range cards. */
+  rangeMinWidth: 18,
+  rangeMaxWidth: 30,
 } as const;
 
 export const AVATARS = [
@@ -25,7 +28,6 @@ export const AVATARS = [
   'dino',
 ] as const;
 
-/** Hebrew bot personas used when a player chooses to play against bots. */
 export const BOT_NAMES = [
   'אומללית',
   'שמעון',
@@ -65,24 +67,42 @@ export interface ScoreBreakdown {
   distance: number | null;
   awarded: number;
   outcome: GuessOutcome;
+  inRange: boolean;
 }
 
 /**
- * Pure scoring for a single guess.
- * `distance` is null for a missing (timed-out) guess.
+ * Turn scoring. The player's two starting cards define a personal range.
+ * - accurate (≤5) AND score inside the range → 2 cards ("perfect")
+ * - score inside the range → 1 card ("close")
+ * - otherwise → 0 cards ("miss")
  */
-export function scoreGuess(value: number | null, misery: number): ScoreBreakdown {
-  if (value === null) {
-    return { distance: null, awarded: 0, outcome: 'timeout' };
+export function scoreTurn(
+  guess: number | null,
+  misery: number,
+  rangeLow: number,
+  rangeHigh: number,
+): ScoreBreakdown {
+  if (guess === null) {
+    return { distance: null, awarded: 0, outcome: 'timeout', inRange: false };
   }
-  const distance = Math.abs(value - misery);
-  if (distance <= RULES.perfectRange) {
-    return { distance, awarded: RULES.perfectAward, outcome: 'perfect' };
+  const distance = Math.abs(guess - misery);
+  const inRange = misery >= rangeLow && misery <= rangeHigh;
+  if (inRange && distance <= RULES.perfectRange) {
+    return { distance, awarded: RULES.perfectAward, outcome: 'perfect', inRange: true };
   }
-  if (distance <= RULES.closeRange) {
-    return { distance, awarded: RULES.closeAward, outcome: 'close' };
+  if (inRange) {
+    return { distance, awarded: RULES.closeAward, outcome: 'close', inRange: true };
   }
-  return { distance, awarded: 0, outcome: 'miss' };
+  return { distance, awarded: 0, outcome: 'miss', inRange: false };
+}
+
+/** Generates the two starting cards for a player (low + high bound). */
+export function randomRange(rng: () => number): { rangeLow: number; rangeHigh: number } {
+  const width =
+    RULES.rangeMinWidth +
+    Math.floor(rng() * (RULES.rangeMaxWidth - RULES.rangeMinWidth + 1));
+  const low = 1 + Math.floor(rng() * (100 - width));
+  return { rangeLow: low, rangeHigh: low + width };
 }
 
 export function isMisery(value: unknown): value is number {

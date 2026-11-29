@@ -19,43 +19,36 @@ function toPlayerView(state: RoomState, playerId: string): PlayerView {
     avatar: player?.avatar ?? 'panda',
     cards: player?.cards ?? 0,
     isHost: player?.id === state.hostId,
-    isReader: Boolean(state.round && state.round.readerId === player?.id),
+    isReader: Boolean(state.round && state.round.playerId === player?.id),
     isBot: player?.isBot ?? false,
     connected: player?.connected ?? false,
-    hasGuessed: Boolean(state.round?.guesses[playerId]),
+    hasGuessed: Boolean(state.round?.guess && state.round.guess.playerId === playerId),
+    rangeLow: player?.rangeLow ?? 1,
+    rangeHigh: player?.rangeHigh ?? 100,
   };
 }
 
-function toRoundView(
-  state: RoomState,
-  viewerId: string | null,
-): RoundView | null {
+function toRoundView(state: RoomState, viewerId: string | null): RoundView | null {
   const round = state.round;
   if (!round) return null;
   const revealed = round.revealedAt !== null;
-  const guess = viewerId ? round.guesses[viewerId] : undefined;
+  const myGuess =
+    round.guess && viewerId === round.guess.playerId ? round.guess.value : null;
 
   return {
     index: round.index,
-    readerId: round.readerId,
+    playerId: round.playerId,
     card: toPublicCard(round.card),
-    // Hidden score is only ever projected after the reveal.
     revealedCard: revealed ? round.card : null,
-    myGuess: guess ? guess.value : null,
-    submittedCount: Object.keys(round.guesses).length,
-    totalGuessers: round.totalGuessers,
-    deadlineAt:
-      state.phase === 'guessing' ? new Date(round.deadlineAt).toISOString() : null,
-    // Other players' guesses stay secret until the reveal.
-    results: revealed ? round.results : null,
+    myGuess,
+    submittedCount: round.guess ? 1 : 0,
+    totalGuessers: 1,
+    deadlineAt: state.phase === 'guessing' ? new Date(round.deadlineAt).toISOString() : null,
+    results: revealed && round.result ? [round.result] : null,
   };
 }
 
-/**
- * Per-recipient projection. This is the security boundary: a client can only
- * ever receive the state built for its own player id (or the anonymous
- * projection with `viewerId = null`).
- */
+/** Per-recipient projection — the security boundary for hidden scores. */
 export function projectState(
   state: RoomState,
   viewerId: string | null,

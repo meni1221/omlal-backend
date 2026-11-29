@@ -43,13 +43,14 @@ export function createBroadcaster(io: Server, now: () => number): Broadcaster {
     state: emitState,
     revealed(state) {
       const round = state.round;
-      if (!round || !round.results) return;
+      if (!round || !round.result) return;
+      const results = [round.result];
       const awards: Record<string, number> = {};
-      for (const result of round.results) awards[result.playerId] = result.awarded;
+      for (const result of results) awards[result.playerId] = result.awarded;
       const payload = {
         roundIndex: round.index,
         card: round.card,
-        results: round.results,
+        results,
         awards,
       };
       for (const socket of socketsInRoom(io, state.roomCode)) {
@@ -214,9 +215,7 @@ export function attachRealtime(io: Server, deps: HandlerDeps): Broadcaster {
       if (!result.ok) return replyError(ack, result.error);
       ack?.({
         ok: true,
-        submittedCount: result.value.round
-          ? Object.keys(result.value.round.guesses).length
-          : 0,
+        submittedCount: result.value.round?.guess ? 1 : 0,
         state: projectState(result.value, bound.playerId, deps.now()),
       });
     });

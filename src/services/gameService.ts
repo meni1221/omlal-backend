@@ -1,5 +1,5 @@
 import { signToken, verifyToken, type TokenPayload } from '../auth/tokens';
-import { addBots, allGuessesIn, closeRound, nextRound, removeBot, restartGame, revealRound, startGame, submitGuess } from '../game/engine';
+import { addBots, closeRound, nextRound, removeBot, restartGame, revealRound, startGame, submitGuess } from '../game/engine';
 import { projectState } from '../game/sanitize';
 import type { CardSource, GameError, GameStateView, Result, RoomState } from '../game/types';
 import { fail, ok } from '../game/types';
@@ -223,8 +223,9 @@ export class GameService {
     if (!submitted.ok) return submitted;
     if (submitted.value === state.value) return submitted; // idempotent replay
 
+    // One turn = one card: the meter pops immediately after the guess.
     let next = submitted.value;
-    if (allGuessesIn(next)) {
+    if (next.phase === 'guessing' && next.round?.guess) {
       const closed = closeRound(next, this.context());
       if (closed.ok) next = closed.value;
     }
@@ -305,6 +306,7 @@ export class GameService {
       now: this.options.now(),
       cards: this.options.cards,
       roundSeconds: this.options.roundSeconds,
+      rng: this.options.rng,
     };
   }
 
@@ -339,7 +341,7 @@ export class GameService {
 
     const random = this.options.rng ?? Math.random;
     for (const bot of state.players) {
-      if (!bot.isBot || state.round!.guesses[bot.id]) continue;
+      if (!bot.isBot || state.round!.playerId !== bot.id || state.round!.guess) continue;
       const key = `${state.roomCode}:${bot.id}`;
       const botDelay =
         (this.options.botThinkMs ?? 1_200) +
@@ -375,15 +377,19 @@ export class GameService {
     const state = this.store.get(code);
     if (!state || state.phase !== 'guessing' || !state.round) return;
     const bot = state.players.find((p) => p.id === botId && p.isBot);
-    if (!bot || state.round.guesses[botId]) return;
+    if (!bot || state.round.playerId !== botId || state.round.guess) return;
 
     const random = this.options.rng ?? Math.random;
     const misery = state.round.card.misery;
     const skilled = random() < 0.55;
     const raw = skilled
       ? misery + Math.round((random() - 0.5) * 24)
-      : 1 + Math.floor(random() * 100);
-    const value = Math.min(100, Math.max(1, raw));
+      : bot.rangeLow + Math.floor(random() * (bot.rangeHigh - bot.rangeLow + 1));
+    // The bot obeys its own two starting cards, just like a human.
+    const value = Math.min(
+      bot.rangeHigh,
+      Math.max(bot.rangeLow, Math.min(100, Math.max(1, raw))),
+    );
 
     const result = this.guess(code, botId, value);
     if (!result.ok) this.syncTimers(state);

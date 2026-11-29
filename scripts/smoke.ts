@@ -20,13 +20,21 @@ interface Session {
   roomCode: string;
   playerId: string;
   token: string;
-  state: { phase: string };
+  state: {
+    phase: string;
+    round?: { playerId: string };
+    players: Array<{ id: string; rangeLow: number; rangeHigh: number }>;
+  };
 }
 
 interface Ack {
   ok: boolean;
   error?: { code: string; message: string };
-  state?: { phase: string; round?: { index: number; myGuess: number | null } };
+  state?: {
+    phase: string;
+    round?: { index: number; playerId: string };
+    players: Array<{ id: string; rangeLow: number; rangeHigh: number }>;
+  };
 }
 
 function connect(token: string) {
@@ -65,19 +73,22 @@ async function main(): Promise<void> {
     console.log(`start: ${start.ok} phase=${start.state?.phase}`);
     if (!start.ok) throw new Error(JSON.stringify(start.error));
 
-    // Give the bot time to submit its automatic guess.
-    await new Promise((resolve) => setTimeout(resolve, 5_200));
+    const turnPlayer = start.state?.players.find((p) => p.id === start.state?.round?.playerId);
+    const wrongTurn = await ack(b, 'guess:submit', { roomCode: host.roomCode, value: 50 });
+    console.log(`non-turn guess rejected: ${!wrongTurn.ok}`);
 
-    const one = await ack(a, 'guess:submit', { roomCode: host.roomCode, value: 42 });
     const reveal = new Promise<{ card: { misery: number }; results: unknown[] }>((resolve) => {
       b.once('round:revealed', resolve);
     });
-    const two = await ack(b, 'guess:submit', { roomCode: host.roomCode, value: 58 });
+    const guess = await ack(a, 'guess:submit', {
+      roomCode: host.roomCode,
+      value: turnPlayer?.rangeLow ?? 1,
+    });
     const payload = await reveal;
 
-    console.log(`guesses: host=${one.ok} guest=${two.ok}`);
+    console.log(`turn guess: ${guess.ok} value=${turnPlayer?.rangeLow}`);
     console.log(
-      `revealed: round score=${payload.card.misery} results=${payload.results.length}`,
+      `revealed: meter=${payload.card.misery} results=${payload.results.length}`,
     );
     console.log('SMOKE OK');
   } finally {

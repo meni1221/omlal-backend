@@ -22,7 +22,9 @@ export interface Player {
   connected: boolean;
   joinedAt: number;
   lastSeenAt: number;
-  /** Server-controlled bot. Bots never hold a token or socket. */
+  /** Two starting cards form this player's personal guessing range. */
+  rangeLow: number;
+  rangeHigh: number;
   isBot: boolean;
 }
 
@@ -40,19 +42,21 @@ export interface GuessResult {
   distance: number | null;
   awarded: number;
   outcome: GuessOutcome;
+  /** True when the true score landed inside the player's personal range. */
+  inRange: boolean;
 }
 
 export interface Round {
+  /** 1-based turn number. Each turn uses a different scenario card. */
   index: number;
-  readerId: string;
+  /** The one player whose turn it is. */
+  playerId: string;
   card: Card;
-  guesses: Record<string, Guess>;
+  guess: Guess | null;
   startedAt: number;
   deadlineAt: number;
   revealedAt: number | null;
-  results: GuessResult[] | null;
-  /** Connected players frozen when the round started. */
-  totalGuessers: number;
+  result: GuessResult | null;
 }
 
 export interface RoomState {
@@ -66,7 +70,6 @@ export interface RoomState {
   version: number;
   createdAt: number;
   updatedAt: number;
-  /** Internal: prevents repeating a card before the deck is exhausted. */
   usedCardIds: string[];
 }
 
@@ -106,20 +109,17 @@ export function fail<T = never>(
 }
 
 export interface CardSource {
-  /** Returns a card that is not in `excludeIds`, or null when the deck is exhausted. */
   draw(excludeIds: string[]): Card | null;
 }
 
 export interface EngineContext {
   now: number;
   cards: CardSource;
-  /** Overrides RULES.roundSeconds when provided by configuration. */
   roundSeconds?: number;
+  rng?: () => number;
 }
 
-/* ------------------------------------------------------------------ */
-/* Public projections (what the network sees)                          */
-/* ------------------------------------------------------------------ */
+/* ------------------------- network projections ------------------------- */
 
 export interface PlayerView {
   id: string;
@@ -131,11 +131,13 @@ export interface PlayerView {
   isBot: boolean;
   connected: boolean;
   hasGuessed: boolean;
+  rangeLow: number;
+  rangeHigh: number;
 }
 
 export interface RoundView {
   index: number;
-  readerId: string;
+  playerId: string;
   card: PublicCard | null;
   revealedCard: RevealedCard | null;
   myGuess: number | null;

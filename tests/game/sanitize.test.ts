@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addPlayer, createRoom, revealRound, startGame, submitGuess } from '../../src/game/engine';
+import { addPlayer, closeRound, createRoom, startGame, submitGuess } from '../../src/game/engine';
 import { projectState } from '../../src/game/sanitize';
 import type { Card, EngineContext, RoomState } from '../../src/game/types';
 import { sequentialSource } from '../helpers';
@@ -10,72 +10,64 @@ const CARDS: Card[] = [
 ];
 
 function ctx(now = 1_000): EngineContext {
-  return { now, cards: sequentialSource(CARDS), roundSeconds: 45 };
+  return { now, cards: sequentialSource(CARDS), roundSeconds: 45, rng: () => 0.5 };
 }
 
-function guessingState(): RoomState {
+function guessing(): RoomState {
   const room = createRoom('ABCDE', { id: 'p1', name: 'דנה', avatar: 'panda' }, 1_000);
   const added = addPlayer(room, { id: 'p2', name: 'יוסי', avatar: 'fox' }, 1_000);
-  if (!added.ok) throw new Error('setup failed');
+  if (!added.ok) throw new Error(added.error.message);
   const started = startGame(added.value, 'p1', ctx());
   if (!started.ok) throw new Error(started.error.message);
   return started.value;
 }
 
 describe('sanitization boundary', () => {
-  it('never exposes misery or other guesses while guessing', () => {
-    let state = guessingState();
-    const guessed = submitGuess(state, 'p1', 60, 1_100);
+  it('hides misery and the single guess until the reveal', () => {
+    let state = guessing();
+    const guessed = submitGuess(state, 'p1', 45, 1_100);
     if (!guessed.ok) throw new Error(guessed.error.message);
     state = guessed.value;
 
     const viewer = projectState(state, 'p2', 1_200);
-    const serialized = JSON.stringify(viewer);
-
-    expect(serialized).not.toContain('misery');
+    expect(JSON.stringify(viewer)).not.toContain('misery');
     expect(viewer.round?.revealedCard).toBeNull();
     expect(viewer.round?.results).toBeNull();
-    expect(viewer.round?.card).toEqual({ id: 'a', text: CARDS[0]!.text, category: 'עבודה' });
     expect(viewer.round?.myGuess).toBeNull();
-    expect(viewer.round?.submittedCount).toBe(1);
+    expect(viewer.round?.playerId).toBe('p1');
+    expect(viewer.round?.card).toEqual({ id: 'a', text: CARDS[0]!.text, category: 'עבודה' });
     expect(viewer.players.find((p) => p.id === 'p1')?.hasGuessed).toBe(true);
-    expect(viewer.players.find((p) => p.id === 'p2')?.hasGuessed).toBe(false);
     expect(viewer.players.find((p) => p.id === 'p1')?.isReader).toBe(true);
   });
 
-  it('shows a player their own guess only', () => {
-    const guessed = submitGuess(guessingState(), 'p1', 60, 1_100);
+  it('shows the guess only to the player whose turn it is', () => {
+    const guessed = submitGuess(guessing(), 'p1', 45, 1_100);
     if (!guessed.ok) throw new Error(guessed.error.message);
-
-    const p1View = projectState(guessed.value, 'p1', 1_200);
-    const p2View = projectState(guessed.value, 'p2', 1_200);
-    expect(p1View.round?.myGuess).toBe(60);
-    expect(p2View.round?.myGuess).toBeNull();
-    expect(JSON.stringify(p2View)).not.toContain('"value":60');
+    expect(projectState(guessed.value, 'p1', 1_200).round?.myGuess).toBe(45);
+    expect(projectState(guessed.value, 'p2', 1_200).round?.myGuess).toBeNull();
   });
 
-  it('exposes the score and results only after the reveal', () => {
-    let state = guessingState();
-    for (const playerId of ['p1', 'p2']) {
-      const submitted = submitGuess(state, playerId, 70, 1_100);
-      if (!submitted.ok) throw new Error(submitted.error.message);
-      state = submitted.value;
-    }
-    const revealed = revealRound(state, ctx(2_000));
+  it('reveals the score and result only after the turn closes', () => {
+    const guessed = submitGuess(guessing(), 'p1', 45, 1_100);
+    if (!guessed.ok) throw new Error(guessed.error.message);
+    const revealed = closeRound(guessed.value, ctx(2_000));
     if (!revealed.ok) throw new Error(revealed.error.message);
 
     const view = projectState(revealed.value, 'p2', 2_100);
     expect(view.phase).toBe('reveal');
     expect(view.round?.revealedCard?.misery).toBe(73);
-    expect(view.round?.results).toHaveLength(2);
-    expect(view.round?.results?.find((r) => r.playerId === 'p1')?.distance).toBe(3);
+    expect(view.round?.results).toHaveLength(1);
+    expect(view.round?.results?.[0]?.distance).toBe(28);
     expect(view.round?.deadlineAt).toBeNull();
   });
 
-  it('gives anonymous readers no per-player data', () => {
-    const view = projectState(guessingState(), null, 1_200);
+  it('publishes both range cards to every player', () => {
+    const view = projectState(guessing(), null, 1_200);
+    expect(view.players).toHaveLength(2);
+    for (const player of view.players) {
+      expect(player.rangeLow).toBeGreaterThanOrEqual(1);
+      expect(player.rangeHigh).toBeLessThanOrEqual(100);
+    }
     expect(view.round?.myGuess).toBeNull();
-    expect(view.round?.results).toBeNull();
-    expect(view.round?.totalGuessers).toBe(2);
   });
 });

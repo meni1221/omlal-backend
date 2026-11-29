@@ -512,7 +512,7 @@ components:
     PlayerView:
       type: object
       additionalProperties: false
-      required: [id, name, avatar, cards, isHost, isReader, isBot, connected, hasGuessed]
+      required: [id, name, avatar, cards, isHost, isReader, isBot, connected, hasGuessed, rangeLow, rangeHigh]
       properties:
         id:
           type: string
@@ -544,6 +544,18 @@ components:
           type: boolean
         hasGuessed:
           type: boolean
+        rangeLow:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: Lower card of the player's personal guessing range.
+          example: 34
+        rangeHigh:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: Upper card of the player's personal guessing range.
+          example: 58
 
     GuessOutcome:
       type: string
@@ -552,7 +564,7 @@ components:
     GuessResult:
       type: object
       additionalProperties: false
-      required: [playerId, value, distance, awarded, outcome]
+      required: [playerId, value, distance, awarded, outcome, inRange]
       properties:
         playerId:
           type: string
@@ -572,13 +584,16 @@ components:
           enum: [0, 1, 2]
         outcome:
           $ref: '#/components/schemas/GuessOutcome'
+        inRange:
+          type: boolean
+          description: True when the true score fell inside the player's two starting cards.
 
     RoundView:
       type: object
       additionalProperties: false
       required:
         - index
-        - readerId
+        - playerId
         - card
         - revealedCard
         - myGuess
@@ -590,10 +605,11 @@ components:
         index:
           type: integer
           minimum: 1
-          description: 1-based round index.
+          description: 1-based turn number; every turn uses a different card.
           example: 1
-        readerId:
+        playerId:
           type: string
+          description: The single player whose turn it is.
           example: p_7f3a91
         card:
           oneOf:
