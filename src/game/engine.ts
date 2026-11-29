@@ -455,6 +455,18 @@ export function removePlayer(
     if (replacement) round = { ...round, playerId: replacement.id, guess: null };
   }
 
+  // A paused room must never be left frozen when the host who paused it leaves.
+  let paused = state.paused;
+  let pausedRemainingMs = state.pausedRemainingMs;
+  const hostChanged = state.hostId === playerId && hostId !== '';
+  if (hostChanged && paused) {
+    if (round && state.phase === 'guessing' && pausedRemainingMs !== null) {
+      round = { ...round, deadlineAt: now + pausedRemainingMs };
+    }
+    paused = false;
+    pausedRemainingMs = null;
+  }
+
   const tooFew = players.length < RULES.minPlayers;
   const reset = tooFew && state.phase !== 'lobby';
 
@@ -467,6 +479,8 @@ export function removePlayer(
       phase: reset ? 'lobby' : state.phase,
       winnerIds: reset ? [] : state.winnerIds,
       history: reset ? [] : state.history,
+      paused: reset ? false : paused,
+      pausedRemainingMs: reset ? null : pausedRemainingMs,
     },
     now,
   );

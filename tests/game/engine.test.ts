@@ -171,6 +171,17 @@ describe('turn-based game', () => {
     expect(resumed.value.round!.deadlineAt).toBe(46_900);
   });
 
+  it('unpauses the room when the host who paused it leaves', () => {
+    const game = startGame(roomWith(3), 'p1', ctx());
+    if (!game.ok) throw new Error(game.error.message);
+    const paused = pauseGame(game.value, 'p1', true, 1_100);
+    if (!paused.ok) throw new Error(paused.error.message);
+    const left = removePlayer(paused.value, 'p1', 1_200);
+    expect(left.hostId).toBe('p2');
+    expect(left.paused).toBe(false);
+    expect(left.pausedRemainingMs).toBeNull();
+  });
+
   it('marks a missing guess as timeout', () => {
     const revealed = closeRound(started(), ctx(2_000));
     if (!revealed.ok) throw new Error(revealed.error.message);

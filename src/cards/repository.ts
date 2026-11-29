@@ -55,6 +55,12 @@ export class CardRepository {
     return this.byId.get(id);
   }
 
+  /** Adds generated cards to both the deck and the lookup index. */
+  addCards(cards: Card[]): void {
+    this.deck.push(...cards);
+    for (const card of cards) this.byId.set(card.id, card);
+  }
+
   categories(): string[] {
     const present = new Set(this.deck.map((card) => card.category));
     const ordered = CATEGORIES.filter((c) => present.has(c));

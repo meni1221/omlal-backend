@@ -52,7 +52,7 @@ export class AiService {
 
     let persisted = false;
     if (input.persist === true && this.options.allowPersist) {
-      this.options.cards.deck.push(...items);
+      this.options.cards.addCards(items);
       persisted = true;
     }
 
