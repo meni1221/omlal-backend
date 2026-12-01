@@ -57,11 +57,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const value = parsed.data;
 
   if (value.NODE_ENV === 'production') {
+    const knownSecrets = new Set([
+      'dev-only-change-me-0123456789abcdef',
+      'dev-admin-token-change-me',
+    ]);
+    if (!env.AUTH_SECRET || knownSecrets.has(value.AUTH_SECRET)) {
+      throw new Error('AUTH_SECRET must be explicitly set to a unique value in production');
+    }
+    if (!env.ADMIN_TOKEN || knownSecrets.has(value.ADMIN_TOKEN)) {
+      throw new Error('ADMIN_TOKEN must be explicitly set to a unique value in production');
+    }
     if (value.AUTH_SECRET.length < 32) {
       throw new Error('AUTH_SECRET must be at least 32 characters in production');
     }
     if (value.ADMIN_TOKEN.length < 16) {
       throw new Error('ADMIN_TOKEN must be at least 16 characters in production');
+    }
+    if (value.CORS_ORIGINS.split(',').some((origin) => /localhost|127\.0\.0\.1/.test(origin))) {
+      throw new Error('CORS_ORIGINS must not contain localhost in production');
     }
   }
 
